@@ -52,6 +52,7 @@ class AccountController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        $this->lowerEmail($request);
         $check = fn () => $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
@@ -83,6 +84,7 @@ class AccountController extends Controller
 
     public function update(Request $request, User $user): AccountResource
     {
+        $this->lowerEmail($request);
         $by = $request->user();
         $check = fn () => $request->validate([
             'name' => ['sometimes', 'required', 'string', 'max:255'],

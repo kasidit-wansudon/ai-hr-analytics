@@ -16,6 +16,7 @@ class AuthController extends Controller
 {
     public function login(Request $request): JsonResponse
     {
+        $this->lowerEmail($request);
         $login = $request->validate(['email' => ['required', 'string', 'email'], 'password' => ['required', 'string']]);
         $user = User::where('email', $login['email'])->first();
         // Check a password in any case, so the time does not tell which addresses exist.

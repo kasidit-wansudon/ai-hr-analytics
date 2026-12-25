@@ -7,6 +7,7 @@ use App\Models\LogEntry;
 use App\Models\PasswordReset;
 use App\Models\User;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Tests\TestCase;
 
 class CompanyTest extends TestCase
@@ -49,6 +50,39 @@ class CompanyTest extends TestCase
         $this->assertSame(['account.password_reset', 'account.reset_link', 'account.created'], array_column($log, 'action'));
         $this->assertSame(['Jane Doe', 'a command on the server', 'a command on the server'], array_column($log, 'by'));
         $this->assertStringNotContainsString($code, json_encode($log));
+    }
+
+    public function test_capitals_in_an_address_make_no_difference(): void
+    {
+        config(['hr.page_url' => 'https://hr.example.com']);
+        $this->assertSame(0, $this->command('company:create', ['name' => 'Eve', 'email' => 'Eve.Stone@Example.com'])[0]);
+        $eve = User::where('email', 'eve.stone@example.com')->sole();
+        $this->assertSame(1, $this->command('company:create', ['name' => 'Eve', 'email' => 'EVE.STONE@example.com'])[0]);
+        $code = $this->codeIn($this->command('account:reset-link', ['email' => 'Eve.Stone@example.com'])[1]);
+        $this->postJson('/api/auth/reset-password', ['code' => $code, 'password' => 'the first password'])->assertOk();
+        $this->postJson('/api/auth/login', ['email' => 'EVE.Stone@example.com', 'password' => 'the first password'])->assertOk();
+
+        $this->as($eve);
+        $new = ['name' => 'Bob', 'role' => 'employee'];
+        $this->postJson('/api/users', $new + ['email' => 'EVE.stone@example.com'])->assertUnprocessable();
+        $id = $this->postJson('/api/users', $new + ['email' => 'Bob@Example.com'])->assertCreated()->assertJsonPath('data.email', 'bob@example.com')->json('data.id');
+        $this->patchJson("/api/users/$id", ['email' => 'EVE.stone@example.com'])->assertUnprocessable();
+        $this->patchJson("/api/users/$id", ['email' => 'BOB@example.com'])->assertOk();
+        $this->assertSame(0, LogEntry::where('action', 'account.email')->count(), 'the same address is no change');
+    }
+
+    public function test_older_addresses_are_written_in_lower_case(): void
+    {
+        $migration = require database_path('migrations/2026_12_25_000002_write_account_addresses_in_lower_case.php');
+        [$eve, $bob] = [$this->user(), $this->user()];
+        DB::table('users')->where('id', $eve->id)->update(['email' => 'Eve@Example.com']);
+        $migration->up();
+        $this->assertSame(['eve@example.com', $bob->email], [$eve->refresh()->email, $bob->refresh()->email]);
+        if (DB::getDriverName() === 'sqlite') { // MySQL never allowed this
+            DB::table('users')->where('id', $bob->id)->update(['email' => 'EVE@example.com']);
+            $this->expectExceptionMessage('These addresses belong to more than one account: eve@example.com.');
+            $migration->up();
+        }
     }
 
     public function test_the_first_company_of_all(): void

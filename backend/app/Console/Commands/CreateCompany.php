@@ -29,7 +29,7 @@ class CreateCompany extends Command implements PromptsForMissingInput
 
     public function handle(): int
     {
-        $data = array_map(trim(...), ['name' => $this->argument('name'), 'email' => $this->argument('email')]);
+        $data = array_map(trim(...), ['name' => $this->argument('name'), 'email' => Str::lower($this->argument('email'))]);
         $check = fn () => Validator::make($data, [
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
