@@ -69,6 +69,24 @@ class ReportAndChatTest extends TestCase
         ], $sections);
     }
 
+    public function test_a_report_counts_the_same_as_the_pages(): void
+    {
+        foreach ([1, 2] as $n) {
+            $employee = $this->employee();
+            foreach (['present', 'late', 'absent'] as $i => $status) {
+                $employee->attendances()->create(['date' => '2026-03-1'.$i, 'status' => $status, 'tenant_id' => 1]);
+            }
+            foreach (['approved', 'pending'] as $i => $status) {
+                $employee->leaves()->create(['type' => 'sick', 'start_date' => '2026-03-0'.($i + 3), 'end_date' => '2026-03-0'.($i + 3), 'days' => 1, 'reason' => 'x', 'status' => $status, 'tenant_id' => 1]);
+            }
+        }
+        $employee->delete();
+        $period = [Carbon::parse('2026-03-01'), Carbon::parse('2026-03-31')];
+        foreach (array_combine(array_keys(Metrics::NAMES), [1, 0, 66.7, 1, 1, 1, 1]) as $metric => $value) {
+            $this->assertSame([$value, $value], [(new Metrics(1))->value($metric, ...$period), Metrics::for($this->user())->value($metric, ...$period)], $metric);
+        }
+    }
+
     public function test_scheduled_commands_run_for_every_company(): void
     {
         Storage::fake('local');

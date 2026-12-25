@@ -131,6 +131,7 @@ class Metrics
             ->where($query->qualifyColumn('tenant_id'), $this->tenantId)
             ->when($this->user, fn ($q) => $q->visibleTo($this->user))
             ->join('employees', 'employees.id', '=', $query->qualifyColumn('employee_id'))
+            ->whereNull('employees.deleted_at') // the lists do not show them either
             ->join('departments', 'departments.id', '=', 'employees.department_id');
     }
 

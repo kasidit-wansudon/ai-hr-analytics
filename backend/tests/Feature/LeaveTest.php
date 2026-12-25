@@ -84,6 +84,25 @@ class LeaveTest extends TestCase
         $this->assertSame('approved', $leave->refresh()->status);
     }
 
+    public function test_sick_leave_begins_at_most_30_days_ago(): void
+    {
+        $user = $this->user('employee');
+        $this->employee(user: $user);
+        $this->as($user);
+        $ask = fn (string $from, string $type) => $this->postJson('/api/leaves', ['type' => $type, 'start_date' => $from, 'end_date' => '2026-02-03', 'reason' => 'x']);
+        $ask('2026-02-01', 'sick')->assertUnprocessable()->assertJsonPath('message', 'Sick leave can begin at most 30 days ago.');
+        $ask('2026-02-02', 'sick')->assertCreated();
+        $ask('2026-02-02', 'annual')->assertUnprocessable()->assertJsonPath('message', 'Only sick leave can begin in the past.');
+    }
+
+    public function test_nobody_decides_about_a_deleted_employee(): void
+    {
+        $leave = $this->leave($this->employee());
+        $leave->employee->delete();
+        $this->as($this->user())->postJson("/api/leaves/{$leave->id}/approve")->assertConflict()->assertJsonPath('message', 'This employee was deleted.');
+        $this->assertSame('pending', $leave->refresh()->status);
+    }
+
     public function test_list_follows_the_permissions(): void
     {
         $worker = $this->user('employee');

@@ -39,10 +39,10 @@ class LeaveController extends Controller
         $data = $request->validate([
             'type' => ['required', 'in:annual,sick,personal,parental'],
             // Nobody plans to be ill, so only sick leave can start in the past.
-            'start_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.($request->input('type') === 'sick' ? '-30 days' : 'today')],
+            'start_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.($request->input('type') === 'sick' ? today()->subDays(30)->toDateString() : 'today')],
             'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date', 'before:+2 years'],
             'reason' => ['required', 'string', 'max:1000'],
-        ]);
+        ], ['start_date.after_or_equal' => $request->input('type') === 'sick' ? 'Sick leave can begin at most 30 days ago.' : 'Only sick leave can begin in the past.']);
         $leave = WorkingDays::inTurn($employee->tenant_id, function () use ($employee, $data) {
             $days = WorkingDays::count($employee->tenant_id, Carbon::parse($data['start_date']), Carbon::parse($data['end_date']));
             abort_if($days === 0, 422, 'This period has no working day.');
@@ -68,6 +68,7 @@ class LeaveController extends Controller
 
     private function decide(Request $request, Leave $leave, string $status): LeaveResource
     {
+        abort_if($leave->employee === null, 409, 'This employee was deleted.');
         Gate::authorize('decide-leave', $leave);
         // The condition is part of the update, so two decisions at the same time cannot both win.
         WorkingDays::inTurn($leave->tenant_id, function () use ($request, $leave, $status) {
