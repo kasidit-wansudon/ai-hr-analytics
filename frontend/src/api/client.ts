@@ -41,6 +41,7 @@ export function messageOf(error: unknown): string {
   if (body && typeof body === 'object') {
     const { errors, message } = body as { errors?: Record<string, string[]>; message?: string }
     if (errors) return Object.values(errors).flat().join(' ')
+    if (message?.startsWith('No query results')) return 'This record does not exist.'
     if (message && error.response.status < 500) return message
     if (message && error.response.status === 503) return message
   }

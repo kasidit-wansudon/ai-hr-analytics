@@ -10,6 +10,44 @@ export interface User {
   employee_id: number | null
 }
 
+export interface Account {
+  id: number
+  name: string
+  email: string
+  role: Role
+  is_active: boolean
+  employee: { id: number; name: string; has_left: boolean } | null
+  is_self: boolean
+}
+
+export interface FreeEmployee {
+  id: number
+  name: string
+  code: string
+  email: string
+}
+
+export interface ResetCode {
+  code: string
+  expires_at: string
+}
+
+export interface LogEntry {
+  id: number
+  action: string
+  by: string
+  about: string
+  at: string
+  /** Empty array when there are none. */
+  details: Record<string, string | number | null> | []
+}
+
+export interface Holiday {
+  id: number
+  date: string
+  name: string
+}
+
 export interface Position {
   id: number
   title: string

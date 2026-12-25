@@ -18,6 +18,7 @@ const failure = (status: number, data: unknown) =>
 test('messages of the server reach the user, details of a crash do not', () => {
   expect(messageOf(failure(422, { message: 'x', errors: { email: ['Email is taken.'], salary: ['Too low.'] } }))).toBe('Email is taken. Too low.')
   expect(messageOf(failure(409, { message: 'Decided already.' }))).toBe('Decided already.')
+  expect(messageOf(failure(404, { message: 'No query results for model [App\\Models\\User] 9' }))).toBe('This record does not exist.')
   expect(messageOf(failure(503, { message: 'The analysis service cannot be reached.' }))).toBe('The analysis service cannot be reached.')
   expect(messageOf(failure(500, { message: 'SQLSTATE[HY000]' }))).toBe('The server could not do this (status 500).')
   expect(messageOf(new AxiosError('Network Error'))).toBe('The server cannot be reached.')
@@ -59,6 +60,36 @@ test('a slow old answer does not replace a new one', async () => {
   await first
   expect(value.value).toBe('new')
   expect(loading.value).toBe(false)
+})
+
+test('every entry of the log has a sentence', () => {
+  const sentences: [string, Record<string, string | number | null> | [], string][] = [
+    ['account.created', { role: 'manager' }, 'Account created as manager'],
+    ['account.role', { from: 'employee', to: 'admin' }, 'Role changed from employee to admin'],
+    ['account.employee', { from: null, to: 'Jane Doe' }, 'Linked to Jane Doe'],
+    ['account.employee', { from: 'Jane Doe', to: null }, 'No longer linked to Jane Doe'],
+    ['account.employee', { from: 'Jane Doe', to: 'Bob Smith' }, 'Link moved from Jane Doe to Bob Smith'],
+    ['account.switched_off', [], 'Account switched off'],
+    ['account.switched_on', [], 'Account switched on'],
+    ['account.reset_link', [], 'Link for a new password made'],
+    ['account.password_reset', [], 'New password chosen with a link'],
+    ['account.password_changed', [], 'Password changed'],
+    ['employee.status', { from: 'active', to: 'resigned' }, 'Status changed from active to resigned'],
+    ['employee.deleted', [], 'Employee deleted'],
+    ['salary.set', { from: null, to: 75000 }, 'Yearly salary set to 75,000'],
+    ['salary.set', { from: 0, to: 80000.5 }, 'Yearly salary changed from 0 to 80,000.5'],
+    ['leave.approved', { type: 'sick', start_date: '2026-03-09', end_date: '2026-03-10', days: 2 }, 'Sick leave approved: 2026-03-09 to 2026-03-10, 2 days'],
+    ['leave.rejected', { type: 'annual', start_date: '2026-03-09', end_date: '2026-03-09', days: 1 }, 'Annual leave rejected: 2026-03-09, 1 day'],
+    ['holiday.added', { date: '2026-03-11', recounted: 0 }, 'Holiday added on 2026-03-11'],
+    ['holiday.removed', { date: '2026-03-11', recounted: 2 }, 'Holiday on 2026-03-11 removed, 2 leave requests counted again'],
+  ]
+  for (const [action, details, sentence] of sentences) expect(format.describe({ action, details })).toBe(sentence)
+})
+
+test('the code of a reset link never reaches a server log', () => {
+  const link = new URL(format.resetLink('https://hr.example.com', 'secret'))
+  expect(link.pathname + link.search).toBe('/reset')
+  expect(link.hash).toBe('#secret')
 })
 
 test('format', () => {

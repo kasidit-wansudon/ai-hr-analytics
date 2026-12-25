@@ -13,6 +13,7 @@ const colours: Record<string, string> = {
   medium: 'bg-yellow-100 text-yellow-900',
   absent: 'bg-red-100 text-red-800',
   rejected: 'bg-red-100 text-red-800',
+  off: 'bg-red-100 text-red-800',
   terminated: 'bg-red-100 text-red-800',
   high: 'bg-red-100 text-red-800',
 }

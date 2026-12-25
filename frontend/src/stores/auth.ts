@@ -36,5 +36,9 @@ export const useAuthStore = defineStore('auth', () => {
     return true
   }
 
-  return { user, isAdmin, login, logout, forget, restore }
+  async function reload() {
+    user.value = await api.me()
+  }
+
+  return { user, isAdmin, login, logout, forget, restore, reload }
 })

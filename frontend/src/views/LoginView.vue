@@ -45,7 +45,7 @@ async function login() {
         <input id="password" v-model="password" class="input" type="password" required autocomplete="current-password" />
       </div>
       <button type="submit" class="button button-primary w-full" :disabled="loading">Sign in</button>
-      <p class="text-center text-sm text-gray-600">Accounts are created by your administrator.</p>
+      <p class="text-center text-sm text-gray-600">Your administrator creates accounts and, if you have forgotten your password, a link for a new one.</p>
     </form>
   </div>
 </template>

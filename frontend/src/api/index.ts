@@ -1,6 +1,6 @@
 import type {
-  Attendance, AttendanceStats, ChatEntry, Dashboard, Department, Employee, EmployeeSummary, Leave, LeaveForecast,
-  LeaveType, Page, Report, ReportType, Risk, User,
+  Account, Attendance, AttendanceStats, ChatEntry, Dashboard, Department, Employee, EmployeeSummary, FreeEmployee, Holiday,
+  Leave, LeaveForecast, LeaveType, LogEntry, Page, Report, ReportType, ResetCode, Risk, Role, User,
 } from '@/types'
 import { client } from './client'
 
@@ -32,6 +32,24 @@ export const api = {
     (await client.post<{ token: string; user: User }>('/auth/login', { email, password })).data,
   logout: () => client.post('/auth/logout'),
   me: () => data<User>(client.get('/auth/me')),
+  changePassword: (current_password: string, password: string) => client.put('/auth/password', { current_password, password }),
+  resetPassword: (code: string, password: string) => client.post('/auth/reset-password', { code, password }),
+
+  accounts: (params: Params) => get<Page<Account>>('/users', params),
+  account: (id: number) => data<Account>(client.get(`/users/${id}`)),
+  createAccount: (form: { name: string; email: string; role: Role; employee_id: number | null }) =>
+    data<Account>(client.post('/users', form)),
+  updateAccount: (id: number, change: { role?: Role; employee_id?: number | null; is_active?: boolean }) =>
+    data<Account>(client.patch(`/users/${id}`, change)),
+  employeesWithoutAccount: () => data<FreeEmployee[]>(client.get('/users/employees-without-account')),
+  makeResetCode: (id: number) => data<ResetCode>(client.post(`/users/${id}/reset-code`)),
+
+  log: (params: Params) => get<Page<LogEntry>>('/log', params),
+
+  holidays: (year: number) => data<Holiday[]>(client.get('/holidays', { params: { year } })),
+  createHoliday: async (form: { date: string; name: string }) =>
+    (await client.post<{ recounted: number }>('/holidays', form)).data.recounted,
+  deleteHoliday: async (id: number) => (await client.delete<{ recounted: number }>(`/holidays/${id}`)).data.recounted,
 
   dashboard: () => data<Dashboard>(client.get('/dashboard')),
   departments: () => data<Department[]>(client.get('/departments')),

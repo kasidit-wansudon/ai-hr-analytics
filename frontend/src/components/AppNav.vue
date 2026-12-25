@@ -14,8 +14,11 @@ const items = computed(() =>
     { name: 'Employees', path: '/employees' },
     { name: 'Attendance', path: '/attendance' },
     { name: 'Leave', path: '/leaves' },
+    { name: 'Holidays', path: '/holidays' },
     { name: 'Reports', path: '/reports', admin: true },
     { name: 'Questions', path: '/chat' },
+    { name: 'Accounts', path: '/accounts', admin: true },
+    { name: 'Log', path: '/log', admin: true },
   ].filter((i) => !i.admin || auth.isAdmin),
 )
 
@@ -59,6 +62,7 @@ async function logout() {
       </nav>
       <div class="border-t border-gray-700 px-4 pt-3 text-sm">
         <p v-if="auth.user" class="truncate text-gray-300">{{ auth.user.name }} ({{ auth.user.role }})</p>
+        <router-link to="/password" class="flex min-h-11 items-center font-medium hover:underline">Change password</router-link>
         <button type="button" class="min-h-11 cursor-pointer font-medium hover:underline" @click="logout">Sign out</button>
       </div>
     </div>
