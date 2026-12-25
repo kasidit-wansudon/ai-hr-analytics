@@ -1,84 +1,67 @@
-version: "3.8"
-
+# Only the web page is reachable from outside of the containers, and only from
+# this computer.
 services:
-  backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    ports:
-      - "8000:8000"
-    depends_on:
-      - mysql
-      - redis
-    environment:
-      DB_CONNECTION: mysql
-      DB_HOST: mysql
-      DB_PORT: 3306
-      DB_DATABASE: hr_analytics
-      DB_USERNAME: root
-      DB_PASSWORD: secret
-      REDIS_HOST: redis
-      REDIS_PORT: 6379
-      ML_SERVICE_URL: http://ml-service:8001
-    volumes:
-      - ./backend:/var/www/html
-    networks:
-      - hr-network
-
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
+    build: ./frontend
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:80"
     depends_on:
       - backend
+
+  backend: &backend
+    build: ./backend
+    environment:
+      APP_KEY: ${APP_KEY:?create one, see the README}
+      APP_ENV: ${APP_ENV:-local}
+      APP_TIMEZONE: ${APP_TIMEZONE:-UTC}
+      DB_CONNECTION: mysql
+      DB_HOST: mysql
+      DB_DATABASE: hr_analytics
+      DB_USERNAME: hr
+      DB_PASSWORD: ${DB_PASSWORD:?set a password}
+      CACHE_STORE: file
+      SESSION_DRIVER: array
+      QUEUE_CONNECTION: sync
+      ML_SERVICE_URL: http://ml-service:8001
+      ML_SERVICE_API_KEY: ${ML_SERVICE_API_KEY:-}
+      DINGTALK_WEBHOOK_URL: ${DINGTALK_WEBHOOK_URL:-}
+      DINGTALK_SECRET: ${DINGTALK_SECRET:-}
     volumes:
-      - ./frontend:/app
-      - /app/node_modules
-    networks:
-      - hr-network
+      - reports:/app/storage/app/private
+    depends_on:
+      mysql:
+        condition: service_healthy
+      ml-service:
+        condition: service_started
+
+  scheduler:
+    <<: *backend
+    command: php artisan schedule:work
+    depends_on:
+      - backend
 
   ml-service:
-    build:
-      context: ./ml-service
-      dockerfile: Dockerfile
-    ports:
-      - "8001:8001"
+    build: ./ml-service
     environment:
-      OPENAI_API_KEY: ${OPENAI_API_KEY}
-      CHROMA_PERSIST_DIR: /data/chroma
-    volumes:
-      - ml-data:/data
-    networks:
-      - hr-network
+      ML_SERVICE_API_KEY: ${ML_SERVICE_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENAI_MODEL: ${OPENAI_MODEL:-}
 
   mysql:
-    image: mysql:8.0
-    ports:
-      - "3306:3306"
+    image: mysql:8.4
     environment:
-      MYSQL_ROOT_PASSWORD: secret
+      MYSQL_RANDOM_ROOT_PASSWORD: "yes"
       MYSQL_DATABASE: hr_analytics
+      MYSQL_USER: hr
+      MYSQL_PASSWORD: ${DB_PASSWORD:?set a password}
     volumes:
-      - mysql-data:/var/lib/mysql
-    networks:
-      - hr-network
-
-  redis:
-    image: redis:7-alpine
-    ports:
-      - "6379:6379"
-    volumes:
-      - redis-data:/data
-    networks:
-      - hr-network
+      - mysql:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u hr -p$$MYSQL_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
 
 volumes:
-  mysql-data:
-  redis-data:
-  ml-data:
-
-networks:
-  hr-network:
-    driver: bridge
+  mysql:
+  reports:

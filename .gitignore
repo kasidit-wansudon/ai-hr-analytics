@@ -100,3 +100,7 @@ htmlcov/
 *.sqlite
 *.sqlite3
 chroma/
+
+# The global ignore file of some machines hides lock files.
+!package-lock.json
+!composer.lock

@@ -1,288 +1,114 @@
-# AI-Powered HR Analytics Platform
+# HR Analytics
 
-[![Laravel](https://img.shields.io/badge/Laravel-11-FF2D20?style=for-the-badge&logo=laravel&logoColor=white)](https://laravel.com)
-[![Vue.js](https://img.shields.io/badge/Vue.js-3-4FC08D?style=for-the-badge&logo=vue.js&logoColor=white)](https://vuejs.org)
-[![Python](https://img.shields.io/badge/Python-3.11-3776AB?style=for-the-badge&logo=python&logoColor=white)](https://python.org)
-[![Docker](https://img.shields.io/badge/Docker-Compose-2496ED?style=for-the-badge&logo=docker&logoColor=white)](https://docker.com)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg?style=for-the-badge)](LICENSE)
 [![CI](https://github.com/kasidit-wansudon/ai-hr-analytics/actions/workflows/ci.yml/badge.svg)](https://github.com/kasidit-wansudon/ai-hr-analytics/actions)
 
-> Enterprise HR Analytics with ML-powered insights — turnover prediction, attendance anomaly detection, and a RAG-based policy chatbot.
+A web application for an HR department: employees, attendance, leave with
+approval, PDF reports, a rough turnover score, detection of unusual working
+days, and questions in plain English. Three parts: a Laravel API, a Vue page
+and a Python service for the analysis.
 
----
+![Dashboard with attendance by day, employees by department and turnover risk](docs/dashboard.png)
 
-## Architecture
+**State:** a portfolio project from March 2026, made to work in December 2026.
+It runs with an invented company and was never used with real employees.
 
-```
-┌─────────────────────────────────────────────────────────────────────┐
-│                        Vue 3 Frontend                               │
-│              (TypeScript + Tailwind CSS + ECharts)                   │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│  │Dashboard │ │Employee  │ │Attendance│ │  Leave   │ │AI Chatbot│ │
-│  │  View    │ │  CRUD    │ │ Analysis │ │  Mgmt    │ │Interface │ │
-│  └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ │
-└───────┼────────────┼────────────┼────────────┼────────────┼────────┘
-        │            │            │            │            │
-        ▼            ▼            ▼            ▼            ▼
-┌─────────────────────────────────────────────────────────────────────┐
-│                     Laravel 11 REST API                             │
-│                     (PHP 8.3 + Redis)                               │
-│  ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ ┌──────────┐ │
-│  │  Auth    │ │ Employee │ │Attendance│ │  Report  │ │ Chatbot  │ │
-│  │  RBAC   │ │Controller│ │Controller│ │Generator │ │ Proxy    │ │
-│  └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ └────┬─────┘ │
-└───────┼────────────┼────────────┼────────────┼────────────┼────────┘
-        │            │            │            │            │
-        ▼            ▼            ▼            ▼            ▼
-┌────────────────┐  ┌──────────────────────────────────────────────┐
-│                │  │          Python ML Service (FastAPI)          │
-│     MySQL      │  │  ┌────────────┐ ┌───────────┐ ┌───────────┐ │
-│   + Redis      │  │  │  Turnover  │ │  Anomaly  │ │    RAG    │ │
-│                │  │  │ Prediction │ │ Detection │ │  Chatbot  │ │
-│                │  │  │(scikit-lr) │ │(IsoForest)│ │(ChromaDB) │ │
-│                │  │  └────────────┘ └───────────┘ └─────┬─────┘ │
-│                │  │                                      │       │
-│                │  │                                      ▼       │
-│                │  │                                ┌───────────┐ │
-│                │  │                                │  OpenAI   │ │
-│                │  │                                │    API    │ │
-│                │  │                                └───────────┘ │
-└────────────────┘  └──────────────────────────────────────────────┘
-```
+## Run it
 
-## Features
-
-### Core HR Management
-- [x] Employee lifecycle management (hire, transfer, resign)
-- [x] Department and position hierarchy
-- [x] Attendance tracking and analytics
-- [x] Leave management with approval workflow
-- [x] Role-based access control (RBAC)
-- [x] Multi-tenant architecture (multiple companies)
-
-### AI/ML-Powered Features
-- [x] **Turnover Risk Prediction** — Logistic regression model scoring each employee's flight risk
-- [x] **Attendance Anomaly Detection** — Isolation Forest detecting irregular patterns
-- [x] **Leave Pattern Analysis** — Predictive leave forecasting
-- [x] **Natural Language Queries** — "Show me resignations in Q1 by department"
-- [x] **RAG Policy Chatbot** — Company handbook Q&A with vector search (ChromaDB + OpenAI)
-- [x] **Automated Report Generation** — Monthly HR insights as PDF
-
-### Integrations
-- [x] DingTalk / Slack notification integration
-- [x] REST API with OpenAPI/Swagger documentation
-- [x] Redis-powered queues (Laravel Horizon)
-
-## Tech Stack
-
-| Layer      | Technology                                      |
-|------------|------------------------------------------------|
-| Frontend   | Vue 3, TypeScript, Tailwind CSS, ECharts, Pinia |
-| Backend    | Laravel 11, PHP 8.3, Laravel Horizon            |
-| ML Service | FastAPI, scikit-learn, OpenAI, LangChain, ChromaDB |
-| Database   | MySQL 8.0, Redis 7                              |
-| Infra      | Docker, Docker Compose, GitHub Actions           |
-
-## Quick Start
-
-### Prerequisites
-- Docker & Docker Compose
-- Git
-
-### 1. Clone and configure
+Needs PHP 8.3 or newer with SQLite and GD, Composer, Node 22.12 or newer and
+Python 3.11 or newer. Each part needs its own terminal.
 
 ```bash
-git clone https://github.com/kasidit-wansudon/ai-hr-analytics.git
-cd ai-hr-analytics
+# 1. API on port 8000
+cd backend
+composer install
 cp .env.example .env
+php artisan key:generate
+php artisan migrate --seed      # answer "yes" to create the SQLite file
+php artisan serve
+
+# 2. Analysis on port 8001
+cd ml-service
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt
+.venv/bin/uvicorn app.main:app --port 8001
+
+# 3. Page on http://localhost:3000
+cd frontend
+npm install
+npm run dev
 ```
 
-### 2. Start all services
+The demo accounts all have the password `password`:
+`admin@example.com` (sees the company), `alice.johnson@example.com` (manager,
+sees engineering), `bob.smith@example.com` (employee, sees himself). As admin,
+press "Find unusual days" on the attendance page once to fill in the flags.
+
+**Docker:** copy `.env.example` to `.env`, fill in `APP_KEY` and `DB_PASSWORD`,
+run `docker compose up --build`, then
+`docker compose exec backend php artisan db:seed`. This uses MySQL. The files
+were checked with `docker compose config`, but I have not built the images yet.
+
+## What it does
+
+| | |
+|---|---|
+| Roles | An admin sees the company, a manager the own department without salaries, an employee the own record. Nobody decides about the own leave. |
+| Companies | Several companies can share one installation. Every query is limited to the company of the user. |
+| Attendance | Check-in and check-out, late after 9:15 (`HR_LATE_AFTER`), shifts over midnight. |
+| Leave | Counts working days from Monday to Friday, refuses overlapping requests. Public holidays are not known. |
+| Reports | PDF for a period. The scheduler writes one for the last month on the first day of each month. |
+| Accounts | Made by an admin with `POST /api/users`; there is no page for it and no open registration. |
+
+### The analysis, honestly
+
+- **Turnover risk** is a scorecard: tenure, salary, absences, leave days and
+  department with weights that I chose. It is not learned from data, because
+  there is no data to learn from. `TurnoverModel.train` can learn weights from
+  real, labelled records. Do not decide about people with this number.
+- **Unusual days** come from an isolation forest that is trained on the days
+  it looks at. It marks the most unusual 3 percent, also in a company where
+  nothing is wrong.
+- **Leave forecast** is an average of twelve months in which recent months
+  count more.
+- **Questions about data** are translated into one of seven metrics and a
+  period. Laravel then counts, with the permissions of the user. Questions
+  about anything else get no answer.
+- **Questions about policies** are answered with the best matching section of
+  three invented policy documents in `ml-service/app/policies`.
+
+With `OPENAI_API_KEY` and `OPENAI_MODEL` set for the Python service, a language
+model does the translation and writes the policy answers. It gets the question
+and the policy sections, never records of employees. This path is tested with a
+stand-in for the OpenAI client, not with the real service.
+
+## Tests
 
 ```bash
-docker-compose up -d
+cd backend    && composer test                  # style and API, on SQLite in memory
+cd ml-service && .venv/bin/python -m pytest
+cd frontend   && npm test && npm run build
 ```
 
-This starts:
-- **Frontend** → http://localhost:3000
-- **Laravel API** → http://localhost:8000
-- **ML Service** → http://localhost:8001
-- **MySQL** → localhost:3306
-- **Redis** → localhost:6379
+The backend tests also run on MySQL when `DB_CONNECTION=mysql` and the other
+`DB_` variables are set; CI does that.
 
-### 3. Initialize the database
-
-```bash
-docker-compose exec backend php artisan migrate --seed
-```
-
-### 4. (Optional) Configure OpenAI for AI features
-
-```bash
-# Edit .env and set:
-OPENAI_API_KEY=sk-your-key-here
-```
-
-## API Documentation
-
-### Authentication
-```
-POST   /api/auth/login          # Login, returns JWT
-POST   /api/auth/register       # Register new user
-POST   /api/auth/logout         # Logout
-GET    /api/auth/me             # Current user profile
-```
-
-### Employees
-```
-GET    /api/employees            # List (paginated, filterable)
-POST   /api/employees            # Create employee
-GET    /api/employees/{id}       # Show details
-PUT    /api/employees/{id}       # Update
-DELETE /api/employees/{id}       # Soft delete
-GET    /api/employees/{id}/risk  # Turnover risk score (ML)
-```
-
-### Attendance
-```
-GET    /api/attendance                # List records
-POST   /api/attendance/check-in      # Clock in
-POST   /api/attendance/check-out     # Clock out
-GET    /api/attendance/anomalies     # ML-detected anomalies
-GET    /api/attendance/stats         # Aggregated statistics
-```
-
-### Leaves
-```
-GET    /api/leaves               # List leave requests
-POST   /api/leaves               # Submit leave request
-PUT    /api/leaves/{id}/approve  # Approve
-PUT    /api/leaves/{id}/reject   # Reject
-GET    /api/leaves/predictions   # Leave pattern predictions (ML)
-```
-
-### Reports
-```
-GET    /api/reports              # List generated reports
-POST   /api/reports/generate     # Trigger report generation
-GET    /api/reports/{id}/download # Download PDF
-```
-
-### AI/Chatbot
-```
-POST   /api/chatbot/query       # Natural language HR query
-POST   /api/chatbot/policy      # RAG policy Q&A
-GET    /api/chatbot/history     # Conversation history
-```
-
-## ML Models
-
-### Turnover Risk Prediction
-- **Algorithm:** Logistic Regression with cross-validation
-- **Features:** tenure, salary percentile, absence rate, performance score, department, recent leave patterns
-- **Output:** Risk score 0.0 – 1.0 with contributing factors
-- **Retraining:** Monthly via scheduled job
-
-### Attendance Anomaly Detection
-- **Algorithm:** Isolation Forest (unsupervised)
-- **Features:** check-in time, check-out time, hours worked, day of week, deviation from median
-- **Output:** Anomaly flag + anomaly score per attendance record
-- **Use case:** Detect buddy punching, irregular patterns, potential burnout
-
-### RAG Policy Chatbot
-- **Embedding:** OpenAI text-embedding-3-small
-- **Vector Store:** ChromaDB (persistent)
-- **LLM:** GPT-4o for answer generation
-- **Retrieval:** Top-k similarity search on company policy documents
-- **Guardrails:** Scoped to HR policy domain; refuses out-of-scope questions
-
-## Screenshots
-
-> Screenshots coming soon — the app is best experienced by running it locally.
-
-| Dashboard | Employee Analytics | AI Chatbot |
-|-----------|-------------------|------------|
-| ![Dashboard](docs/screenshots/dashboard.png) | ![Analytics](docs/screenshots/analytics.png) | ![Chatbot](docs/screenshots/chatbot.png) |
-
-## Project Structure
+## Code
 
 ```
-ai-hr-analytics/
-├── backend/                    # Laravel 11 API
-│   ├── app/
-│   │   ├── Http/Controllers/   # API controllers
-│   │   ├── Models/             # Eloquent models
-│   │   ├── Services/           # Business logic
-│   │   ├── Jobs/               # Queue jobs
-│   │   └── Policies/           # RBAC authorization
-│   ├── routes/api.php
-│   ├── database/migrations/
-│   └── tests/
-├── frontend/                   # Vue 3 SPA
-│   ├── src/
-│   │   ├── views/              # Page components
-│   │   ├── components/         # Reusable components
-│   │   ├── stores/             # Pinia state management
-│   │   └── api/                # API client
-│   └── package.json
-├── ml-service/                 # Python FastAPI
-│   ├── app/
-│   │   ├── models/             # ML model definitions
-│   │   ├── routers/            # API routes
-│   │   ├── services/           # Business logic
-│   │   └── rag/                # RAG chatbot
-│   ├── requirements.txt
-│   └── Dockerfile
-├── docker-compose.yml
-├── .github/workflows/ci.yml
-└── .env.example
+backend/app/Models/BelongsToTenant.php    keeps companies apart
+backend/app/Providers/AppServiceProvider  who may do what
+backend/app/Services/Metrics.php          all numbers for dashboard, reports and questions
+backend/routes/api.php                    the API
+ml-service/app                            turnover, anomaly, leave, questions, policy
+frontend/src/views                        one file for each page
 ```
 
-## Development
+## Before real use
 
-### Running tests
-
-```bash
-# Backend (Laravel)
-docker-compose exec backend php artisan test
-
-# Frontend (Vue)
-docker-compose exec frontend npm run test
-
-# ML Service (Python)
-docker-compose exec ml-service pytest
-```
-
-### Code quality
-
-```bash
-# PHP linting
-docker-compose exec backend ./vendor/bin/pint
-
-# TypeScript linting
-docker-compose exec frontend npm run lint
-
-# Python linting
-docker-compose exec ml-service ruff check .
-```
-
-## Contributing
-
-1. Fork the repository
-2. Create a feature branch (`git checkout -b feature/amazing-feature`)
-3. Commit your changes (`git commit -m 'Add amazing feature'`)
-4. Push to the branch (`git push origin feature/amazing-feature`)
-5. Open a Pull Request
-
-Please ensure:
-- All tests pass
-- Code follows existing style conventions
-- New features include tests
+Missing are at least: password reset and change, a log of who changed what,
+rules for deleting old records, public holidays, and a web server in front of
+PHP instead of `artisan serve`.
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details.
-
----
-
-Built with passion for HR technology and AI innovation.
+MIT, see [LICENSE](LICENSE).
