@@ -42,6 +42,12 @@ def test_missing_performance_is_neutral_and_not_a_factor():
     assert model.predict(employee()) == model.predict(employee(performance_score=3))
 
 
+def test_missing_salary_is_neutral_and_not_a_factor():
+    result = TurnoverModel().predict(employee(salary=None, absence_rate=0.4))
+    assert result == TurnoverModel().predict(employee(salary=65_000, absence_rate=0.4))
+    assert "salary" not in result.factors and "absence_rate" in result.factors
+
+
 def test_factors_are_sorted_and_limited():
     result = TurnoverModel().predict(employee(
         tenure_months=1, salary=25_000, absence_rate=0.6, performance_score=1, department="sales", recent_leave_days=20,

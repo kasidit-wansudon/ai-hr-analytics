@@ -12,7 +12,9 @@ class EmployeeFeatures(BaseModel):
     """What the turnover score is made of."""
 
     tenure_months: int = Field(ge=0)
-    salary: float = Field(gt=0, description="Yearly salary")
+    salary: float | None = Field(
+        default=None, gt=0, description="Yearly salary; leave out if the reader may not know it"
+    )
     absence_rate: float = Field(ge=0, le=1)
     performance_score: float | None = Field(
         default=None, ge=0, le=5, description="Leave out if nobody measured it"

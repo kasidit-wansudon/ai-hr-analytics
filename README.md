@@ -99,7 +99,9 @@ jane@example.com` prints another one. The links begin with `PAGE_URL` from
 ### The analysis, honestly
 
 - **Turnover risk** is a scorecard: tenure, salary, absences, leave days and
-  department with weights that I chose. It is not learned from data, because
+  department with weights that I chose. A manager gets it without the salary,
+  because the salary could be calculated from the score. So the score that an
+  admin sees can differ. It is not learned from data, because
   there is no data to learn from. `TurnoverModel.train` can learn weights from
   real, labelled records. Do not decide about people with this number.
 - **Unusual days** come from an isolation forest that is trained on the days

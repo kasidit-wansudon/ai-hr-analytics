@@ -145,10 +145,25 @@ class EmployeeTest extends TestCase
         }
         Http::fake(['*/predict/turnover' => Http::response(['predictions' => [['risk_score' => 0.42, 'risk_level' => 'medium', 'factors' => ['absence_rate' => 0.5]]]])]);
         $this->as($manager)->getJson("/api/employees/{$employee->id}/risk")->assertOk()->assertJsonPath('data.risk_level', 'medium');
-        Http::assertSent(fn ($r) => $r->data() == ['employees' => [[
-            'tenure_months' => 5, 'salary' => 60000, 'absence_rate' => 0.25, 'department' => 'Sales', 'recent_leave_days' => 4,
-        ]]]);
+        $facts = ['tenure_months' => 5, 'absence_rate' => 0.25, 'department' => 'Sales', 'recent_leave_days' => 4];
+        Http::assertSent(fn ($r) => $r->data() == ['employees' => [$facts]]);
         $this->getJson("/api/employees/{$own->id}/risk")->assertForbidden();
+        $this->as($this->user())->getJson("/api/employees/{$employee->id}/risk")->assertOk();
+        Http::assertSent(fn ($r) => $r->data() == ['employees' => [$facts + ['salary' => 60000]]]);
+    }
+
+    public function test_the_risk_does_not_tell_a_manager_the_salary(): void
+    {
+        $manager = $this->user('manager');
+        $department = $this->department();
+        $this->employee($department, $manager);
+        $id = $this->employee($department)->id;
+        Http::fake(['*/predict/turnover' => fn ($r) => Http::response(['predictions' => array_map(fn () => ['risk_score' => 0.1, 'risk_level' => 'low', 'factors' => []], $r['employees'])])]);
+        $this->as($manager);
+        $this->getJson("/api/employees/$id/risk")->assertOk();
+        $this->getJson('/api/dashboard')->assertOk()->assertJsonPath('data.risk_levels.low', 1);
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn ($r) => str_contains($r->body(), 'salary'));
     }
 
     public function test_analysis_service_is_down(): void

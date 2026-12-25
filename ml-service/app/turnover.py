@@ -28,7 +28,7 @@ INTERCEPT = 0.5
 WEIGHTS = np.array([-0.02, -0.8, 2.5, -0.6, 0.15, -0.1, 0.3, -0.05, 0.2, -0.15, 0.1])
 
 # A typical employee. The factors of a prediction are measured from here, and
-# a missing performance score counts as typical.
+# a missing salary or performance score counts as typical.
 TYPICAL = np.array([24, 0.25, 0.04, 3.0, 2, 0, 0, 0, 0, 0, 0], dtype=float)
 
 
@@ -70,7 +70,7 @@ class TurnoverModel:
     def _vector(e: EmployeeFeatures) -> np.ndarray:
         department = e.department.strip().lower()
         department = ALIASES.get(department, department)
-        salary = min(max((e.salary - 20_000) / 180_000, 0.0), 1.0)
+        salary = TYPICAL[1] if e.salary is None else min(max((e.salary - 20_000) / 180_000, 0.0), 1.0)
         performance = TYPICAL[3] if e.performance_score is None else e.performance_score
         return np.array([
             e.tenure_months, salary, e.absence_rate, performance, e.recent_leave_days,

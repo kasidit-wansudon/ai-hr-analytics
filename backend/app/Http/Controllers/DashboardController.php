@@ -21,7 +21,7 @@ class DashboardController extends Controller
             $ids = Employee::visibleTo($user)->where('status', 'active')
                 ->where(fn ($q) => $q->whereNull('user_id')->orWhere('user_id', '!=', $user->id))->pluck('id')->all();
             try {
-                $levels = $risk->for($ids)->countBy('risk_level')->union(['low' => 0, 'medium' => 0, 'high' => 0]);
+                $levels = $risk->for($ids, $user)->countBy('risk_level')->union(['low' => 0, 'medium' => 0, 'high' => 0]);
             } catch (MlServiceUnavailable) {
                 // The dashboard says that the risk is not available; the rest still works.
             }

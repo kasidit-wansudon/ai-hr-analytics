@@ -102,11 +102,11 @@ class EmployeeController extends Controller
         return response()->noContent();
     }
 
-    public function risk(Employee $employee, TurnoverRisk $risk): JsonResponse
+    public function risk(Request $request, Employee $employee, TurnoverRisk $risk): JsonResponse
     {
         Gate::authorize('view-risk', $employee);
 
-        return response()->json(['data' => $risk->for([$employee->id])->first()]);
+        return response()->json(['data' => $risk->for([$employee->id], $request->user())->first()]);
     }
 
     private function validated(Request $request, ?Employee $employee = null): array
