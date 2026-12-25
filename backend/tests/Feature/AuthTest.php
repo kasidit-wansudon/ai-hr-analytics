@@ -3,6 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\User;
+use Illuminate\Hashing\HashManager;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Hash;
 use Tests\TestCase;
 
 class AuthTest extends TestCase
@@ -36,6 +39,64 @@ class AuthTest extends TestCase
             $this->login($user, 'wrong')->assertUnauthorized();
         }
         $this->login($user)->assertTooManyRequests();
+    }
+
+    public function test_the_mistakes_of_others_lock_nobody_out(): void
+    {
+        [$victim, $other] = [$this->user(), $this->user()];
+        for ($i = 0; $i < 10; $i++) {
+            $this->login($victim, 'wrong')->assertUnauthorized();
+        }
+        $victim->email = ' '.strtoupper($victim->email);
+        $this->login($victim)->assertTooManyRequests();
+        $this->login($other)->assertOk();
+        for ($i = 0; $i < 49; $i++) {
+            $this->postJson('/api/auth/login', ['email' => "nobody$i@example.com", 'password' => 'x']);
+        }
+        $this->login($other)->assertTooManyRequests(); // whoever tries many accounts is stopped as well
+    }
+
+    public function test_only_a_trusted_proxy_names_the_visitor(): void
+    {
+        $user = $this->user();
+        foreach (['' => 429, '*' => 200] as $trusted => $status) {
+            config(['trustedproxy.proxies' => $trusted ?: null]);
+            Cache::flush();
+            for ($i = 0; $i < 10; $i++) {
+                $this->withHeader('X-Forwarded-For', '203.0.113.1')->login($user, 'wrong')->assertUnauthorized();
+            }
+            $this->withHeader('X-Forwarded-For', '203.0.113.2')->login($user)->assertStatus($status);
+        }
+    }
+
+    public function test_an_unknown_address_takes_no_longer_than_a_known_one(): void
+    {
+        $hash = new class($this->app) extends HashManager
+        {
+            public array $calls = [];
+
+            public function make($value, array $options = [])
+            {
+                $this->calls[] = 'make';
+
+                return parent::make($value, $options);
+            }
+
+            public function check($value, $hashedValue, array $options = [])
+            {
+                $this->calls[] = 'check';
+
+                return parent::check($value, $hashedValue, $options);
+            }
+        };
+        $user = $this->user();
+        $this->login($user, 'wrong');
+        Hash::swap($hash);
+        $this->login($user, 'wrong')->assertUnauthorized();
+        $known = $hash->calls;
+        $hash->calls = [];
+        $this->postJson('/api/auth/login', ['email' => 'nobody@example.com', 'password' => 'x'])->assertUnauthorized();
+        $this->assertSame([['check'], ['check']], [$known, $hash->calls]);
     }
 
     public function test_there_is_no_open_registration(): void

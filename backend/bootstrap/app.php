@@ -15,6 +15,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware) {
         // This is only an API: there is no login page to send anybody to.
         $middleware->redirectGuestsTo(fn () => null);
+        // Which proxies: config/trustedproxy.php
+        $middleware->trustProxies(headers: Request::HEADER_X_FORWARDED_FOR);
     })
     ->withExceptions(function (Exceptions $exceptions) {
         $exceptions->shouldRenderJsonWhen(fn (Request $request) => $request->is('api/*'));

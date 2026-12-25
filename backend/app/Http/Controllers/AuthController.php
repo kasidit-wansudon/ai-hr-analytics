@@ -7,8 +7,10 @@ use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Str;
 
 class AuthController extends Controller
 {
@@ -17,7 +19,9 @@ class AuthController extends Controller
         $login = $request->validate(['email' => ['required', 'string', 'email'], 'password' => ['required', 'string']]);
         $user = User::where('email', $login['email'])->first();
         // Check a password in any case, so the time does not tell which addresses exist.
-        $right = Hash::check($login['password'], $user->password ?? Hash::make('nobody'));
+        // The other hash is made once: making it here would take twice as long.
+        $nobody = Cache::rememberForever('hash-of-nobody', fn () => Hash::make(Str::random(64)));
+        $right = Hash::check($login['password'], $user->password ?? $nobody);
         if (! $user || ! $right || ! $user->mayLogIn()) {
             return response()->json(['message' => 'Email or password is wrong.'], 401);
         }

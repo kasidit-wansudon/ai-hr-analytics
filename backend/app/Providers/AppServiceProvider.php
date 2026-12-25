@@ -5,8 +5,12 @@ namespace App\Providers;
 use App\Models\Employee;
 use App\Models\Leave;
 use App\Models\User;
+use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
 use Laravel\Sanctum\PersonalAccessToken;
 use Laravel\Sanctum\Sanctum;
@@ -15,6 +19,13 @@ class AppServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        // Guessing for one account stops soon, and so does trying many accounts,
+        // but nobody is locked out by the mistakes of others.
+        RateLimiter::for('login', fn (Request $request) => [
+            Limit::perMinute(10)->by('account|'.$request->ip().'|'.(is_string($email = $request->input('email')) ? Str::lower($email) : '')),
+            Limit::perMinute(60)->by('address|'.$request->ip()),
+        ]);
+
         Password::defaults(fn () => Password::min(12));
 
         // Whoever is switched off or leaves loses all tokens. This also stops

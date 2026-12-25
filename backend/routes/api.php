@@ -14,7 +14,7 @@ use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\ReportController;
 use Illuminate\Support\Facades\Route;
 
-Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:login');
 Route::post('auth/reset-password', [PasswordController::class, 'reset'])->middleware('throttle:10,1,reset');
 
 // Who may see what is decided by Employee::visibleTo and the gates in
