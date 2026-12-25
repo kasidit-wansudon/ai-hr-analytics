@@ -62,12 +62,33 @@ were checked with `docker compose config`, but I have not built the images yet.
 | Accounts | Made by an admin, linked to an employee, switched off and on again. There is no open registration. See below. |
 | Log | Who changed accounts, roles, salaries, leave decisions and holidays, and when. Only admins of the same company read it, and nobody can change it in the application. |
 
+### A new company
+
+There is no page for it, so no stranger can make one. Whoever runs the server
+uses a command. It asks for what is not given:
+
+```bash
+php artisan company:create "Jane Doe" jane@example.com
+docker compose exec backend php artisan company:create    # with Docker
+```
+
+It makes an empty company with Jane as its admin and prints a link with which
+she chooses a password, once and within one hour. If the hour is over, or the
+only admin has forgotten the password, `php artisan account:reset-link
+jane@example.com` prints another one. The links begin with `PAGE_URL` from
+`.env`: set it to the address where people open the page.
+
 ### Accounts
 
 - An admin adds an account on the page "Accounts" and makes a **link** with
   which the person chooses a password. The link works once and for one hour.
   The database has only a hash of it, and nothing is sent by e-mail: the admin
   hands it over. The same link helps whoever has forgotten the password.
+- An admin corrects the name and the address of an account on its page. The
+  person signs in with the new address from then on, with the same password. A
+  notice says so on the pages of a session that was open before, after the next
+  reload. Nobody gets an e-mail, so the admin has to tell the person as well.
+  The record of the employee has its own name and address.
 - Everybody changes the own password with the current one. All other sessions
   of the account end then.
 - Switching an account off ends its sessions at once. So does the status
@@ -106,7 +127,7 @@ cd frontend   && npm test && npm run build
 ```
 
 The backend tests also run on MySQL when `DB_CONNECTION=mysql` and the other
-`DB_` variables are set; CI does that. Two of them send several requests at the
+`DB_` variables are set; CI does that. The ones in `SameMomentTest` send several requests at the
 same moment and run only there. They empty the database, so give them their own.
 
 ## Code
@@ -115,6 +136,7 @@ same moment and run only there. They empty the database, so give them their own.
 backend/app/Models/BelongsToTenant.php    keeps companies apart
 backend/app/Providers/AppServiceProvider  who may do what
 backend/app/Services/Admins.php           a company keeps an admin
+backend/app/Console/Commands              new company, reset link, monthly report, unusual days
 backend/app/Services/WorkingDays.php      counts leave days
 backend/app/Models/LogEntry.php           who changed what
 backend/app/Services/Metrics.php          all numbers for dashboard, reports and questions
@@ -125,10 +147,11 @@ frontend/src/views                        one file for each page
 
 ## Before real use
 
-Missing are at least: a way to make a company with its first admin (only the
-demo data does that), a second factor for signing in, rules for deleting old
-records, the log included, and a web server with HTTPS in front of PHP instead
-of `artisan serve`.
+Missing are at least: a page for departments and positions (a new company needs
+them before its first employee, and only the API can add them: `POST
+/api/departments` and `POST /api/departments/{id}/positions`), a second factor
+for signing in, rules for deleting old records, the log included, and a web
+server with HTTPS in front of PHP instead of `artisan serve`.
 
 ## License
 
