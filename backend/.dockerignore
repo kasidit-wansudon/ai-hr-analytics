@@ -1,0 +1,6 @@
+.env
+.phpunit.cache
+vendor
+database/*.sqlite
+storage/logs/*.log
+storage/app/private/reports

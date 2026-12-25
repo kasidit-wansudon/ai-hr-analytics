@@ -5,92 +5,68 @@ namespace App\Http\Controllers;
 use App\Models\Department;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Validation\Rule;
 
 class DepartmentController extends Controller
 {
-    /**
-     * Display a listing of departments.
-     */
-    public function index(Request $request): JsonResponse
+    public function index(): JsonResponse
     {
-        $departments = Department::with(['manager', 'employees'])
-            ->where('tenant_id', $request->user()->tenant_id)
-            ->withCount('employees')
-            ->get();
+        $departments = Department::with('manager', 'positions')->withCount('employees')->orderBy('name')->get();
 
-        return $this->success($departments);
+        return response()->json(['data' => $departments->map($this->show(...))]);
     }
 
-    /**
-     * Store a newly created department.
-     */
     public function store(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'name' => ['required', 'string', 'max:255'],
-            'code' => ['required', 'string', 'max:20', 'unique:departments'],
-            'manager_id' => ['nullable', 'integer', 'exists:employees,id'],
-        ]);
+        $department = Department::create($this->validated($request));
 
-        $validated['tenant_id'] = $request->user()->tenant_id;
-
-        $department = Department::create($validated);
-        $department->load('manager');
-
-        return $this->success($department, 'Department created successfully', 201);
+        return response()->json(['data' => $this->show($department)], 201);
     }
 
-    /**
-     * Display the specified department.
-     */
-    public function show(Request $request, Department $department): JsonResponse
-    {
-        if ($department->tenant_id !== $request->user()->tenant_id) {
-            return $this->error('Unauthorized', 403);
-        }
-
-        $department->load(['manager', 'employees.position', 'positions']);
-        $department->loadCount('employees');
-
-        return $this->success($department);
-    }
-
-    /**
-     * Update the specified department.
-     */
     public function update(Request $request, Department $department): JsonResponse
     {
-        if ($department->tenant_id !== $request->user()->tenant_id) {
-            return $this->error('Unauthorized', 403);
-        }
+        $department->update($this->validated($request, $department));
 
-        $validated = $request->validate([
-            'name' => ['sometimes', 'string', 'max:255'],
-            'code' => ['sometimes', 'string', 'max:20', 'unique:departments,code,'.$department->id],
-            'manager_id' => ['nullable', 'integer', 'exists:employees,id'],
-        ]);
-
-        $department->update($validated);
-        $department->load('manager');
-
-        return $this->success($department, 'Department updated successfully');
+        return response()->json(['data' => $this->show($department)]);
     }
 
-    /**
-     * Remove the specified department.
-     */
-    public function destroy(Request $request, Department $department): JsonResponse
+    public function destroy(Department $department): Response
     {
-        if ($department->tenant_id !== $request->user()->tenant_id) {
-            return $this->error('Unauthorized', 403);
-        }
-
-        if ($department->employees()->count() > 0) {
-            return $this->error('Cannot delete department with active employees', 422);
-        }
-
+        // Also the ones that left: their history belongs to the department.
+        abort_if($department->employees()->withTrashed()->exists(), 409, 'This department has employees.');
         $department->delete();
 
-        return $this->success(null, 'Department deleted successfully');
+        return response()->noContent();
+    }
+
+    public function storePosition(Request $request, Department $department): JsonResponse
+    {
+        $position = $department->positions()->create($request->validate([
+            'title' => ['required', 'string', 'max:255'],
+            'level' => ['required', 'string', 'max:50'],
+        ]));
+
+        return response()->json(['data' => $position->only('id', 'title', 'level')], 201);
+    }
+
+    private function validated(Request $request, ?Department $department = null): array
+    {
+        $needed = $department ? 'sometimes' : 'required';
+
+        return $request->validate([
+            'name' => [$needed, 'string', 'max:255'],
+            'code' => [$needed, 'string', 'max:20', Rule::unique('departments')->where('tenant_id', $request->user()->tenant_id)->ignore($department)],
+            'manager_id' => ['nullable', 'integer', $this->ours($request, 'employees')->whereNull('deleted_at')],
+        ]);
+    }
+
+    private function show(Department $department): array
+    {
+        return $department->only('id', 'name', 'code') + [
+            'manager' => $department->manager?->full_name,
+            'employees_count' => $department->employees_count ?? $department->employees()->count(),
+            'positions' => $department->positions->map->only('id', 'title', 'level'),
+        ];
     }
 }

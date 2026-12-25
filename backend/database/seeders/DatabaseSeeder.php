@@ -6,232 +6,127 @@ use App\Models\Attendance;
 use App\Models\Department;
 use App\Models\Employee;
 use App\Models\Leave;
-use App\Models\Position;
 use App\Models\User;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Hash;
+use RuntimeException;
 
+/**
+ * An invented company for trying things out. Every account has the password
+ * "password", so this must never run on a server that others can reach.
+ */
 class DatabaseSeeder extends Seeder
 {
-    /**
-     * Seed the application's database.
-     */
+    private const TENANT = 1;
+
+    // name, code, position of the manager, position of the others, and the people: name, yearly salary
+    private const COMPANY = [
+        ['Engineering', 'ENG', 'Engineering Manager', 'Software Engineer', [
+            'Alice Johnson' => 140000, 'Bob Smith' => 110000, 'Charlie Brown' => 72000, 'Diana Lee' => 68000,
+            'Edward Wilson' => 95000, 'Rachel Hall' => 75000, 'Samuel Allen' => 105000,
+        ]],
+        ['Human Resources', 'HR', 'HR Manager', 'HR Specialist', ['Fiona Davis' => 95000, 'George Martinez' => 62000, 'Hannah Taylor' => 58000]],
+        ['Marketing', 'MKT', 'Marketing Manager', 'Marketing Analyst', ['Ivan Anderson' => 100000, 'Julia Thomas' => 52000, 'Kevin Jackson' => 55000, 'Tina Young' => 50000]],
+        ['Finance', 'FIN', 'Finance Manager', 'Financial Analyst', ['Laura White' => 98000, 'Michael Harris' => 72000, 'Nancy Clark' => 65000]],
+        ['Operations', 'OPS', 'Operations Manager', 'Operations Coordinator', ['Oscar Lewis' => 90000, 'Patricia Robinson' => 48000, 'Quentin Walker' => 45000]],
+    ];
+
+    private const LEFT = ['Quentin Walker' => ['resigned', 15], 'Tina Young' => ['terminated', 40]];
+
+    // These two are absent often, so that the risk score has something to show.
+    private const OFTEN_ABSENT = ['Charlie Brown', 'Patricia Robinson'];
+
     public function run(): void
     {
-        $tenantId = 1;
-
-        // Create admin user
-        $adminUser = User::create([
-            'name' => 'Admin User',
-            'email' => 'admin@hranalytics.com',
-            'password' => Hash::make('password'),
-            'role' => 'admin',
-            'tenant_id' => $tenantId,
-            'email_verified_at' => now(),
+        if (app()->isProduction()) {
+            throw new RuntimeException('The demo data has public passwords and is not for production.');
+        }
+        mt_srand(7); // the same company every time
+        $password = Hash::make('password');
+        $account = fn (string $name, string $email, string $role) => User::create([
+            'name' => $name, 'email' => $email, 'password' => $password, 'role' => $role, 'tenant_id' => self::TENANT,
         ]);
+        $admin = $account('Admin', 'admin@example.com', 'admin');
 
-        // Create departments
-        $departments = [
-            ['name' => 'Engineering', 'code' => 'ENG', 'tenant_id' => $tenantId],
-            ['name' => 'Human Resources', 'code' => 'HR', 'tenant_id' => $tenantId],
-            ['name' => 'Marketing', 'code' => 'MKT', 'tenant_id' => $tenantId],
-            ['name' => 'Finance', 'code' => 'FIN', 'tenant_id' => $tenantId],
-            ['name' => 'Operations', 'code' => 'OPS', 'tenant_id' => $tenantId],
-        ];
-
-        $deptModels = [];
-        foreach ($departments as $dept) {
-            $deptModels[] = Department::create($dept);
-        }
-
-        // Create positions
-        $positions = [
-            ['title' => 'Software Engineer', 'level' => 'junior', 'min_salary' => 60000, 'max_salary' => 85000, 'department_id' => $deptModels[0]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Senior Software Engineer', 'level' => 'senior', 'min_salary' => 90000, 'max_salary' => 130000, 'department_id' => $deptModels[0]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Engineering Manager', 'level' => 'manager', 'min_salary' => 120000, 'max_salary' => 160000, 'department_id' => $deptModels[0]->id, 'tenant_id' => $tenantId],
-            ['title' => 'HR Specialist', 'level' => 'mid', 'min_salary' => 50000, 'max_salary' => 75000, 'department_id' => $deptModels[1]->id, 'tenant_id' => $tenantId],
-            ['title' => 'HR Manager', 'level' => 'manager', 'min_salary' => 80000, 'max_salary' => 110000, 'department_id' => $deptModels[1]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Marketing Analyst', 'level' => 'junior', 'min_salary' => 45000, 'max_salary' => 65000, 'department_id' => $deptModels[2]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Marketing Manager', 'level' => 'manager', 'min_salary' => 80000, 'max_salary' => 115000, 'department_id' => $deptModels[2]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Financial Analyst', 'level' => 'mid', 'min_salary' => 55000, 'max_salary' => 80000, 'department_id' => $deptModels[3]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Operations Coordinator', 'level' => 'junior', 'min_salary' => 40000, 'max_salary' => 60000, 'department_id' => $deptModels[4]->id, 'tenant_id' => $tenantId],
-            ['title' => 'Operations Manager', 'level' => 'manager', 'min_salary' => 75000, 'max_salary' => 105000, 'department_id' => $deptModels[4]->id, 'tenant_id' => $tenantId],
-        ];
-
-        $posModels = [];
-        foreach ($positions as $pos) {
-            $posModels[] = Position::create($pos);
-        }
-
-        // Create employees with user accounts
-        $employeesData = [
-            ['first_name' => 'Alice', 'last_name' => 'Johnson', 'role' => 'manager', 'dept' => 0, 'pos' => 2, 'salary' => 140000],
-            ['first_name' => 'Bob', 'last_name' => 'Smith', 'role' => 'employee', 'dept' => 0, 'pos' => 1, 'salary' => 110000],
-            ['first_name' => 'Charlie', 'last_name' => 'Brown', 'role' => 'employee', 'dept' => 0, 'pos' => 0, 'salary' => 72000],
-            ['first_name' => 'Diana', 'last_name' => 'Lee', 'role' => 'employee', 'dept' => 0, 'pos' => 0, 'salary' => 68000],
-            ['first_name' => 'Edward', 'last_name' => 'Wilson', 'role' => 'employee', 'dept' => 0, 'pos' => 1, 'salary' => 95000],
-            ['first_name' => 'Fiona', 'last_name' => 'Davis', 'role' => 'manager', 'dept' => 1, 'pos' => 4, 'salary' => 95000],
-            ['first_name' => 'George', 'last_name' => 'Martinez', 'role' => 'employee', 'dept' => 1, 'pos' => 3, 'salary' => 62000],
-            ['first_name' => 'Hannah', 'last_name' => 'Taylor', 'role' => 'employee', 'dept' => 1, 'pos' => 3, 'salary' => 58000],
-            ['first_name' => 'Ivan', 'last_name' => 'Anderson', 'role' => 'manager', 'dept' => 2, 'pos' => 6, 'salary' => 100000],
-            ['first_name' => 'Julia', 'last_name' => 'Thomas', 'role' => 'employee', 'dept' => 2, 'pos' => 5, 'salary' => 52000],
-            ['first_name' => 'Kevin', 'last_name' => 'Jackson', 'role' => 'employee', 'dept' => 2, 'pos' => 5, 'salary' => 55000],
-            ['first_name' => 'Laura', 'last_name' => 'White', 'role' => 'employee', 'dept' => 3, 'pos' => 7, 'salary' => 68000],
-            ['first_name' => 'Michael', 'last_name' => 'Harris', 'role' => 'employee', 'dept' => 3, 'pos' => 7, 'salary' => 72000],
-            ['first_name' => 'Nancy', 'last_name' => 'Clark', 'role' => 'employee', 'dept' => 3, 'pos' => 7, 'salary' => 65000],
-            ['first_name' => 'Oscar', 'last_name' => 'Lewis', 'role' => 'manager', 'dept' => 4, 'pos' => 9, 'salary' => 90000],
-            ['first_name' => 'Patricia', 'last_name' => 'Robinson', 'role' => 'employee', 'dept' => 4, 'pos' => 8, 'salary' => 48000],
-            ['first_name' => 'Quentin', 'last_name' => 'Walker', 'role' => 'employee', 'dept' => 4, 'pos' => 8, 'salary' => 45000],
-            ['first_name' => 'Rachel', 'last_name' => 'Hall', 'role' => 'employee', 'dept' => 0, 'pos' => 0, 'salary' => 75000],
-            ['first_name' => 'Samuel', 'last_name' => 'Allen', 'role' => 'employee', 'dept' => 0, 'pos' => 1, 'salary' => 105000],
-            ['first_name' => 'Tina', 'last_name' => 'Young', 'role' => 'employee', 'dept' => 2, 'pos' => 5, 'salary' => 50000],
-        ];
-
-        $employeeModels = [];
-        foreach ($employeesData as $index => $empData) {
-            $user = User::create([
-                'name' => "{$empData['first_name']} {$empData['last_name']}",
-                'email' => strtolower($empData['first_name']).'.'.strtolower($empData['last_name']).'@hranalytics.com',
-                'password' => Hash::make('password'),
-                'role' => $empData['role'],
-                'tenant_id' => $tenantId,
-                'email_verified_at' => now(),
-            ]);
-
-            $hireDate = Carbon::now()->subDays(rand(90, 1500));
-            $status = 'active';
-            $resignDate = null;
-
-            // Make a couple of employees resigned/terminated
-            if ($index === 16) {
-                $status = 'resigned';
-                $resignDate = Carbon::now()->subDays(15);
-            } elseif ($index === 19) {
-                $status = 'terminated';
-                $resignDate = Carbon::now()->subDays(30);
+        $number = 0;
+        foreach (self::COMPANY as [$name, $code, $managerTitle, $title, $people]) {
+            $department = Department::create(['name' => $name, 'code' => $code, 'tenant_id' => self::TENANT]);
+            $manager = $department->positions()->create(['title' => $managerTitle, 'level' => 'manager', 'tenant_id' => self::TENANT]);
+            $staff = $department->positions()->create(['title' => $title, 'level' => 'staff', 'tenant_id' => self::TENANT]);
+            foreach ($people as $person => $salary) {
+                $leads = $person === array_key_first($people);
+                [$first, $last] = explode(' ', $person);
+                $email = strtolower("$first.$last@example.com");
+                [$status, $daysAgo] = self::LEFT[$person] ?? ['active', null];
+                $employee = Employee::create([
+                    'user_id' => $account($person, $email, $leads ? 'manager' : 'employee')->id,
+                    'department_id' => $department->id,
+                    'position_id' => $leads ? $manager->id : $staff->id,
+                    'employee_code' => sprintf('EMP%04d', ++$number),
+                    'first_name' => $first, 'last_name' => $last, 'email' => $email,
+                    'phone' => sprintf('+1-555-0100-%02d', $number), // 555-01xx is reserved for examples
+                    'hire_date' => today()->subDays(mt_rand(90, 1500)),
+                    'resign_date' => $daysAgo ? today()->subDays($daysAgo) : null,
+                    'salary' => $salary, 'status' => $status, 'tenant_id' => self::TENANT,
+                ]);
+                if ($leads) {
+                    $department->update(['manager_id' => $employee->id]);
+                }
+                $this->attendance($employee, in_array($person, self::OFTEN_ABSENT, true) ? 30 : 4);
+                $this->leaves($employee, $admin);
             }
-
-            $employee = Employee::create([
-                'user_id' => $user->id,
-                'department_id' => $deptModels[$empData['dept']]->id,
-                'position_id' => $posModels[$empData['pos']]->id,
-                'employee_code' => sprintf('EMP%04d', $index + 1),
-                'first_name' => $empData['first_name'],
-                'last_name' => $empData['last_name'],
-                'email' => strtolower($empData['first_name']).'.'.strtolower($empData['last_name']).'@hranalytics.com',
-                'phone' => sprintf('+1-555-%03d-%04d', rand(100, 999), rand(1000, 9999)),
-                'hire_date' => $hireDate,
-                'resign_date' => $resignDate,
-                'salary' => $empData['salary'],
-                'status' => $status,
-                'tenant_id' => $tenantId,
-            ]);
-
-            $employeeModels[] = $employee;
         }
+    }
 
-        // Set department managers
-        $deptModels[0]->update(['manager_id' => $employeeModels[0]->id]);  // Alice - Engineering
-        $deptModels[1]->update(['manager_id' => $employeeModels[5]->id]);  // Fiona - HR
-        $deptModels[2]->update(['manager_id' => $employeeModels[8]->id]);  // Ivan - Marketing
-        $deptModels[4]->update(['manager_id' => $employeeModels[14]->id]); // Oscar - Operations
-
-        // Seed attendance records for the last 30 days
-        $statuses = ['present', 'present', 'present', 'present', 'late', 'present', 'present'];
-
-        foreach ($employeeModels as $employee) {
-            if ($employee->status !== 'active') {
+    private function attendance(Employee $employee, int $absentPercent): void
+    {
+        $last = $employee->resign_date ?? today()->subDay();
+        $rows = [];
+        for ($day = today()->subDays(90); $day <= $last; $day = $day->copy()->addDay()) {
+            if ($day->isWeekend()) {
                 continue;
             }
-
-            for ($day = 29; $day >= 0; $day--) {
-                $date = Carbon::now()->subDays($day);
-
-                // Skip weekends
-                if ($date->isWeekend()) {
-                    continue;
-                }
-
-                $status = $statuses[array_rand($statuses)];
-                $isAnomaly = rand(1, 50) === 1; // ~2% anomaly rate
-
-                // Some employees occasionally absent
-                if (rand(1, 20) === 1) {
-                    Attendance::create([
-                        'employee_id' => $employee->id,
-                        'date' => $date->toDateString(),
-                        'check_in' => null,
-                        'check_out' => null,
-                        'hours_worked' => null,
-                        'status' => 'absent',
-                        'is_anomaly' => false,
-                        'anomaly_score' => 0,
-                        'tenant_id' => $tenantId,
-                    ]);
-
-                    continue;
-                }
-
-                $checkInHour = $status === 'late' ? rand(9, 10) : rand(7, 8);
-                $checkInMinute = rand(0, 59);
-                $checkIn = $date->copy()->setHour($checkInHour)->setMinute($checkInMinute);
-
-                $hoursWorked = rand(7, 10) + rand(0, 59) / 60;
-                $checkOut = $checkIn->copy()->addMinutes((int) ($hoursWorked * 60));
-
-                Attendance::create([
-                    'employee_id' => $employee->id,
-                    'date' => $date->toDateString(),
-                    'check_in' => $checkIn,
-                    'check_out' => $checkOut,
-                    'hours_worked' => round($hoursWorked, 2),
-                    'status' => $status,
-                    'is_anomaly' => $isAnomaly,
-                    'anomaly_score' => $isAnomaly ? round(rand(70, 99) / 100, 4) : 0,
-                    'tenant_id' => $tenantId,
-                ]);
+            $row = [
+                'employee_id' => $employee->id, 'date' => $day->toDateString(), 'check_in' => null, 'check_out' => null,
+                'hours_worked' => null, 'status' => 'absent', 'is_anomaly' => false, 'tenant_id' => self::TENANT,
+                'created_at' => now(), 'updated_at' => now(),
+            ];
+            if (mt_rand(1, 100) > $absentPercent) {
+                $odd = mt_rand(1, 150) === 1; // a very early or a very short day
+                $in = $day->copy()->setTime(8, 30)->addMinutes($odd ? mt_rand(-240, 240) : mt_rand(0, 40) + (mt_rand(1, 10) === 1 ? mt_rand(10, 60) : 0));
+                $minutes = $odd ? mt_rand(60, 840) : mt_rand(490, 550);
+                $row = [
+                    'check_in' => $in, 'check_out' => $in->copy()->addMinutes($minutes),
+                    'hours_worked' => round($minutes / 60, 2),
+                    'status' => $in->format('H:i') > config('hr.late_after') ? 'late' : 'present',
+                ] + $row;
             }
+            $rows[] = $row;
         }
+        Attendance::insert($rows);
+    }
 
-        // Seed leave records
-        $leaveTypes = ['annual', 'sick', 'personal', 'maternity'];
-        $leaveStatuses = ['approved', 'approved', 'approved', 'pending', 'rejected'];
-
-        foreach ($employeeModels as $employee) {
-            if ($employee->status !== 'active') {
-                continue;
-            }
-
-            $numLeaves = rand(1, 4);
-            for ($i = 0; $i < $numLeaves; $i++) {
-                $startDate = Carbon::now()->subDays(rand(1, 180));
-                $days = rand(1, 5);
-                $endDate = $startDate->copy()->addWeekdays($days);
-                $leaveStatus = $leaveStatuses[array_rand($leaveStatuses)];
-
-                $reasons = [
-                    'annual' => ['Family vacation', 'Personal trip', 'Rest and recovery', 'Holiday travel'],
-                    'sick' => ['Flu symptoms', 'Medical appointment', 'Recovery from illness', 'Dental procedure'],
-                    'personal' => ['Family event', 'Home maintenance', 'Legal appointment', 'Moving to new home'],
-                    'maternity' => ['Maternity leave', 'Parental bonding time'],
-                ];
-
-                $type = $leaveTypes[array_rand($leaveTypes)];
-                $reasonOptions = $reasons[$type];
-
-                Leave::create([
-                    'employee_id' => $employee->id,
-                    'type' => $type,
-                    'start_date' => $startDate->toDateString(),
-                    'end_date' => $endDate->toDateString(),
-                    'days' => $days,
-                    'reason' => $reasonOptions[array_rand($reasonOptions)],
-                    'status' => $leaveStatus,
-                    'approved_by' => $leaveStatus !== 'pending' ? $adminUser->id : null,
-                    'tenant_id' => $tenantId,
-                ]);
-            }
+    private function leaves(Employee $employee, User $admin): void
+    {
+        $reasons = ['annual' => 'Family holiday', 'sick' => 'Flu', 'personal' => 'Moving house'];
+        for ($i = mt_rand(2, 5); $i > 0; $i--) {
+            $start = Carbon::today()->subDays(mt_rand(10, 350));
+            $start = $start->isWeekend() ? $start->next('Monday') : $start;
+            $days = mt_rand(1, 6 - min(5, $start->dayOfWeekIso)); // within one week
+            $type = array_rand($reasons);
+            Leave::create([
+                'employee_id' => $employee->id, 'type' => $type, 'reason' => $reasons[$type],
+                'start_date' => $start, 'end_date' => $start->copy()->addDays($days - 1), 'days' => $days,
+                'status' => mt_rand(1, 6) === 1 ? 'rejected' : 'approved', 'decided_by' => $admin->id, 'tenant_id' => self::TENANT,
+            ]);
+        }
+        if ($employee->status === 'active' && mt_rand(1, 3) === 1) {
+            $start = Carbon::today()->next('Monday')->addWeeks(mt_rand(0, 6));
+            Leave::create([
+                'employee_id' => $employee->id, 'type' => 'annual', 'reason' => 'Holiday', 'start_date' => $start,
+                'end_date' => $start->copy()->addDays(2), 'days' => 3, 'tenant_id' => self::TENANT,
+            ]);
         }
     }
 }

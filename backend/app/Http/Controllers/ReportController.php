@@ -2,113 +2,39 @@
 
 namespace App\Http\Controllers;
 
-use App\Jobs\GenerateMonthlyReport;
+use App\Http\Resources\ReportResource;
+use App\Models\Report;
 use App\Services\ReportGenerator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\Storage;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class ReportController extends Controller
 {
-    public function __construct(
-        protected ReportGenerator $reportGenerator
-    ) {}
-
-    /**
-     * Display a listing of generated reports.
-     */
-    public function index(Request $request): JsonResponse
+    public function index(Request $request): AnonymousResourceCollection
     {
-        $reports = DB::table('reports')
-            ->where('tenant_id', $request->user()->tenant_id)
-            ->orderBy('created_at', 'desc')
-            ->paginate($request->input('per_page', 15));
-
-        return $this->success($reports);
+        return ReportResource::collection(Report::latest('id')->paginate($this->perPage($request)));
     }
 
-    /**
-     * Generate a new report.
-     */
-    public function generate(Request $request): JsonResponse
+    public function store(Request $request, ReportGenerator $generator): JsonResponse
     {
-        $validated = $request->validate([
-            'type' => ['required', 'string', 'in:attendance,leave,turnover,department,comprehensive'],
-            'title' => ['required', 'string', 'max:255'],
-            'parameters' => ['sometimes', 'array'],
-            'parameters.date_from' => ['sometimes', 'date'],
-            'parameters.date_to' => ['sometimes', 'date'],
-            'parameters.department_id' => ['sometimes', 'integer'],
-            'async' => ['sometimes', 'boolean'],
+        $data = $request->validate([
+            'type' => ['required', 'in:'.implode(',', ReportGenerator::TYPES)],
+            'title' => ['nullable', 'string', 'max:255'],
         ]);
+        [$from, $to] = $this->period($request);
+        $report = $generator->generate($data['type'], $from, $to, $request->user()->tenant_id, $data['title'] ?? null, $request->user());
 
-        $tenantId = $request->user()->tenant_id;
-        $userId = $request->user()->id;
-
-        if ($request->input('async', false)) {
-            // Dispatch to queue
-            GenerateMonthlyReport::dispatch(
-                $validated['type'],
-                $validated['title'],
-                $tenantId,
-                $userId,
-                $validated['parameters'] ?? []
-            );
-
-            return $this->success(null, 'Report generation has been queued', 202);
-        }
-
-        // Generate synchronously
-        try {
-            $filePath = $this->reportGenerator->generate(
-                $validated['type'],
-                $tenantId,
-                $validated['parameters'] ?? []
-            );
-
-            $reportId = DB::table('reports')->insertGetId([
-                'title' => $validated['title'],
-                'type' => $validated['type'],
-                'file_path' => $filePath,
-                'generated_by' => $userId,
-                'tenant_id' => $tenantId,
-                'parameters' => json_encode($validated['parameters'] ?? []),
-                'created_at' => now(),
-                'updated_at' => now(),
-            ]);
-
-            return $this->success([
-                'report_id' => $reportId,
-                'file_path' => $filePath,
-            ], 'Report generated successfully', 201);
-        } catch (\Exception $e) {
-            return $this->error('Failed to generate report: '.$e->getMessage(), 500);
-        }
+        return ReportResource::make($report)->response()->setStatusCode(201);
     }
 
-    /**
-     * Download a generated report.
-     */
-    public function download(Request $request, int $id): \Symfony\Component\HttpFoundation\BinaryFileResponse|JsonResponse
+    public function download(Report $report): StreamedResponse
     {
-        $report = DB::table('reports')
-            ->where('id', $id)
-            ->where('tenant_id', $request->user()->tenant_id)
-            ->first();
+        abort_unless(Storage::disk('local')->exists($report->file_path), 404, 'The file of this report is gone.');
 
-        if (! $report) {
-            return $this->error('Report not found', 404);
-        }
-
-        if (! Storage::disk('local')->exists($report->file_path)) {
-            return $this->error('Report file not found', 404);
-        }
-
-        return response()->download(
-            Storage::disk('local')->path($report->file_path),
-            $report->title.'.pdf',
-            ['Content-Type' => 'application/pdf']
-        );
+        return Storage::disk('local')->download($report->file_path, (Str::slug($report->title) ?: 'report').'.pdf');
     }
 }

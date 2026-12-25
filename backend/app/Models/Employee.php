@@ -2,111 +2,81 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
+use App\Casts\Day;
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\SoftDeletes;
 
 class Employee extends Model
 {
-    use HasFactory;
+    use BelongsToTenant, SoftDeletes;
 
-    /**
-     * The attributes that are mass assignable.
-     *
-     * @var list<string>
-     */
     protected $fillable = [
-        'user_id',
-        'department_id',
-        'position_id',
-        'employee_code',
-        'first_name',
-        'last_name',
-        'email',
-        'phone',
-        'hire_date',
-        'resign_date',
-        'salary',
-        'status',
-        'tenant_id',
+        'user_id', 'department_id', 'position_id', 'employee_code', 'first_name', 'last_name', 'email', 'phone',
+        'hire_date', 'resign_date', 'salary', 'status', 'tenant_id',
     ];
 
-    /**
-     * The attributes that should be cast.
-     *
-     * @return array<string, string>
-     */
     protected function casts(): array
     {
-        return [
-            'hire_date' => 'date',
-            'resign_date' => 'date',
-            'salary' => 'decimal:2',
-        ];
+        return ['hire_date' => Day::class, 'resign_date' => Day::class, 'salary' => 'float'];
     }
 
-    /**
-     * Get the full name of the employee.
-     */
+    protected static function booted(): void
+    {
+        // Whoever leaves loses access at once, not at the next login.
+        $revoke = fn (self $employee) => $employee->user?->tokens()->delete();
+        static::deleted($revoke);
+        static::updated(fn (self $employee) => $employee->status === 'active' ? null : $revoke($employee));
+    }
+
     public function getFullNameAttribute(): string
     {
         return "{$this->first_name} {$this->last_name}";
     }
 
-    /**
-     * Get the department that the employee belongs to.
-     */
     public function department(): BelongsTo
     {
         return $this->belongsTo(Department::class);
     }
 
-    /**
-     * Get the position that the employee holds.
-     */
     public function position(): BelongsTo
     {
         return $this->belongsTo(Position::class);
     }
 
-    /**
-     * Get the user account associated with the employee.
-     */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);
     }
 
-    /**
-     * Get the attendance records for the employee.
-     */
     public function attendances(): HasMany
     {
         return $this->hasMany(Attendance::class);
     }
 
-    /**
-     * Get the leave records for the employee.
-     */
     public function leaves(): HasMany
     {
         return $this->hasMany(Leave::class);
     }
 
     /**
-     * Scope to filter active employees.
+     * An admin sees the company, a manager the own department, everybody else
+     * only the own record.
      */
-    public function scopeActive($query)
+    #[Scope]
+    protected function visibleTo(Builder $query, User $user): void
     {
-        return $query->where('status', 'active');
-    }
-
-    /**
-     * Scope to filter by tenant.
-     */
-    public function scopeTenant($query, int $tenantId)
-    {
-        return $query->where('tenant_id', $tenantId);
+        if ($user->isAdmin()) {
+            return;
+        }
+        $own = $user->employee;
+        if ($own !== null && $user->isManager()) {
+            $query->where('employees.department_id', $own->department_id);
+        } else {
+            $query->where('employees.id', $own?->id);
+        }
     }
 }

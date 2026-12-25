@@ -3,247 +3,112 @@
 namespace Tests\Feature;
 
 use App\Models\Attendance;
-use Illuminate\Support\Carbon;
+use App\Models\Employee;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class AttendanceTest extends TestCase
 {
-    /**
-     * Test listing attendance records.
-     */
-    public function test_can_list_attendance_records(): void
+    private function day(Employee $employee, string $date, string $status = 'present', array $more = []): Attendance
     {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
+        $times = $status === 'absent' ? [] : ['check_in' => "$date 08:30:00", 'check_out' => "$date 17:00:00", 'hours_worked' => 8.5];
 
-        Attendance::create([
-            'employee_id' => $employee->id,
-            'date' => Carbon::today()->toDateString(),
-            'check_in' => Carbon::today()->setHour(8)->setMinute(30),
-            'check_out' => Carbon::today()->setHour(17)->setMinute(30),
-            'hours_worked' => 9.0,
-            'status' => 'present',
-            'is_anomaly' => false,
-            'anomaly_score' => 0,
-            'tenant_id' => $user->tenant_id,
-        ]);
-
-        $response = $this->getJson('/api/attendance');
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'success',
-                'data' => [
-                    'data' => [
-                        '*' => ['id', 'employee_id', 'date', 'status'],
-                    ],
-                ],
-            ]);
+        return $employee->attendances()->create($more + $times + ['date' => $date, 'status' => $status, 'tenant_id' => $employee->tenant_id]);
     }
 
-    /**
-     * Test employee can check in.
-     */
-    public function test_employee_can_check_in(): void
+    public function test_check_in_is_late_after_a_quarter_past_nine(): void
     {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        $response = $this->postJson('/api/attendance/check-in', [
-            'employee_id' => $employee->id,
-        ]);
-
-        $response->assertStatus(201)
-            ->assertJson([
-                'success' => true,
-                'message' => 'Check-in recorded successfully',
-            ]);
-
-        $this->assertDatabaseHas('attendances', [
-            'employee_id' => $employee->id,
-            'date' => Carbon::today()->toDateString(),
-        ]);
-    }
-
-    /**
-     * Test duplicate check-in is rejected.
-     */
-    public function test_duplicate_check_in_is_rejected(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        Attendance::create([
-            'employee_id' => $employee->id,
-            'date' => Carbon::today()->toDateString(),
-            'check_in' => Carbon::now(),
-            'status' => 'present',
-            'is_anomaly' => false,
-            'anomaly_score' => 0,
-            'tenant_id' => $user->tenant_id,
-        ]);
-
-        $response = $this->postJson('/api/attendance/check-in', [
-            'employee_id' => $employee->id,
-        ]);
-
-        $response->assertStatus(422)
-            ->assertJson([
-                'success' => false,
-                'message' => 'Employee already checked in today',
-            ]);
-    }
-
-    /**
-     * Test employee can check out.
-     */
-    public function test_employee_can_check_out(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        Attendance::create([
-            'employee_id' => $employee->id,
-            'date' => Carbon::today()->toDateString(),
-            'check_in' => Carbon::today()->setHour(8)->setMinute(0),
-            'status' => 'present',
-            'is_anomaly' => false,
-            'anomaly_score' => 0,
-            'tenant_id' => $user->tenant_id,
-        ]);
-
-        $response = $this->postJson('/api/attendance/check-out', [
-            'employee_id' => $employee->id,
-        ]);
-
-        $response->assertStatus(200)
-            ->assertJson([
-                'success' => true,
-                'message' => 'Check-out recorded successfully',
-            ]);
-
-        $attendance = Attendance::where('employee_id', $employee->id)
-            ->where('date', Carbon::today()->toDateString())
-            ->first();
-
-        $this->assertNotNull($attendance->check_out);
-        $this->assertNotNull($attendance->hours_worked);
-    }
-
-    /**
-     * Test check-out fails without check-in.
-     */
-    public function test_check_out_fails_without_check_in(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        $response = $this->postJson('/api/attendance/check-out', [
-            'employee_id' => $employee->id,
-        ]);
-
-        $response->assertStatus(422)
-            ->assertJson([
-                'success' => false,
-                'message' => 'No check-in record found for today',
-            ]);
-    }
-
-    /**
-     * Test attendance statistics endpoint.
-     */
-    public function test_can_get_attendance_stats(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        // Create a few attendance records
-        for ($i = 0; $i < 5; $i++) {
-            $date = Carbon::today()->subDays($i);
-            if ($date->isWeekend()) {
-                continue;
-            }
-
-            Attendance::create([
-                'employee_id' => $employee->id,
-                'date' => $date->toDateString(),
-                'check_in' => $date->copy()->setHour(8),
-                'check_out' => $date->copy()->setHour(17),
-                'hours_worked' => 9.0,
-                'status' => $i === 0 ? 'late' : 'present',
-                'is_anomaly' => false,
-                'anomaly_score' => 0,
-                'tenant_id' => $user->tenant_id,
-            ]);
-        }
-
-        $response = $this->getJson('/api/attendance/stats');
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'success',
-                'data' => [
-                    'period',
-                    'total_records',
-                    'present',
-                    'late',
-                    'absent',
-                    'anomalies',
-                    'average_hours_worked',
-                    'attendance_rate',
-                ],
-            ]);
-    }
-
-    /**
-     * Test filtering attendance by employee.
-     */
-    public function test_can_filter_attendance_by_employee(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $employee1 = $this->createEmployee($user->tenant_id);
-        $employee2 = $this->createEmployee($user->tenant_id);
-
-        Attendance::create([
-            'employee_id' => $employee1->id,
-            'date' => Carbon::today()->toDateString(),
-            'check_in' => Carbon::now(),
-            'status' => 'present',
-            'is_anomaly' => false,
-            'anomaly_score' => 0,
-            'tenant_id' => $user->tenant_id,
-        ]);
-
-        Attendance::create([
-            'employee_id' => $employee2->id,
-            'date' => Carbon::today()->toDateString(),
-            'check_in' => Carbon::now(),
-            'status' => 'present',
-            'is_anomaly' => false,
-            'anomaly_score' => 0,
-            'tenant_id' => $user->tenant_id,
-        ]);
-
-        $response = $this->getJson("/api/attendance?employee_id={$employee1->id}");
-
-        $response->assertStatus(200);
-        $data = $response->json('data.data');
-        foreach ($data as $record) {
-            $this->assertEquals($employee1->id, $record['employee_id']);
+        foreach (['08:59' => 'present', '09:15' => 'present', '09:16' => 'late', '10:00' => 'late', '13:00' => 'late'] as $time => $status) {
+            $user = $this->user('employee');
+            $this->employee(user: $user);
+            $this->travelTo("2026-03-02 $time:30");
+            $this->as($user)->postJson('/api/attendance/check-in')->assertCreated()
+                ->assertJsonPath('data.status', $status)->assertJsonPath('data.date', '2026-03-02')->assertJsonPath('data.check_in', $time);
         }
     }
 
-    /**
-     * Test check-in requires valid employee_id.
-     */
-    public function test_check_in_requires_valid_employee(): void
+    public function test_one_check_in_a_day(): void
     {
-        $this->authenticateUser('admin');
+        $user = $this->user('employee');
+        $this->employee(user: $user);
+        $this->travelTo('2026-03-02 09:00');
+        $this->as($user)->postJson('/api/attendance/check-in')->assertCreated();
+        $this->postJson('/api/attendance/check-in')->assertConflict();
+        $this->travelTo('2026-03-03 09:00');
+        $this->postJson('/api/attendance/check-in')->assertCreated();
+    }
 
-        $response = $this->postJson('/api/attendance/check-in', [
-            'employee_id' => 99999,
+    public function test_check_out(): void
+    {
+        $user = $this->user('employee');
+        $this->employee(user: $user);
+        $this->as($user)->postJson('/api/attendance/check-out')->assertConflict();
+        $this->travelTo('2026-03-02 22:00');
+        $this->postJson('/api/attendance/check-in')->assertCreated();
+        $this->travelTo('2026-03-03 06:30'); // after midnight
+        $this->postJson('/api/attendance/check-out')->assertOk()->assertJsonPath('data.hours_worked', 8.5)->assertJsonPath('data.date', '2026-03-02');
+        $this->postJson('/api/attendance/check-out')->assertConflict();
+    }
+
+    public function test_nobody_checks_in_for_others(): void
+    {
+        $department = $this->department();
+        $manager = $this->user('manager');
+        $this->employee($department, $manager);
+        $other = $this->employee($department);
+        $foreign = $this->employee($this->department(tenant: 2));
+        $left = $this->employee($department, data: ['status' => 'resigned', 'resign_date' => '2025-01-01']);
+        $this->as($manager)->postJson('/api/attendance/check-in', ['employee_id' => $other->id])->assertForbidden();
+        $this->as($this->user());
+        $this->postJson('/api/attendance/check-in', ['employee_id' => $foreign->id])->assertUnprocessable();
+        $this->postJson('/api/attendance/check-in', ['employee_id' => $left->id])->assertUnprocessable();
+        $this->postJson('/api/attendance/check-in')->assertUnprocessable(); // the admin has no own record
+        $this->postJson('/api/attendance/check-in', ['employee_id' => $other->id])->assertCreated();
+    }
+
+    public function test_list_and_numbers_follow_the_permissions(): void
+    {
+        $this->travelTo('2026-03-10 12:00');
+        $worker = $this->user('employee');
+        $own = $this->employee(user: $worker);
+        $other = $this->employee($this->department('Sales'));
+        $foreign = $this->employee($this->department(tenant: 2));
+        $this->day($own, '2026-03-02', 'late');
+        $this->day($own, '2026-03-03', 'absent');
+        $this->day($other, '2026-03-02', 'present', ['is_anomaly' => true]);
+        $this->day($other, '2026-03-03');
+        $this->day($other, '2025-12-31', 'absent'); // before the period
+        $this->day($foreign, '2026-03-02', 'absent');
+
+        $this->as($worker)->getJson('/api/attendance/stats')->assertOk()->assertJsonPath('data.attendance_rate', 50)->assertJsonPath('data.anomalies', 0);
+        $this->assertCount(2, $this->getJson('/api/attendance')->json('data'));
+        $this->as($this->user())->getJson('/api/attendance/stats')->assertJson(['data' => [
+            'attendance_rate' => 75, 'late_days' => 1, 'absent_days' => 1, 'anomalies' => 1,
+            'by_day' => [['date' => '2026-03-02', 'rate' => 100, 'anomalies' => 1], ['date' => '2026-03-03', 'rate' => 50, 'anomalies' => 0]],
+        ]]);
+        $this->assertCount(4, $this->getJson('/api/attendance')->json('data'));
+        $this->assertCount(1, $this->getJson('/api/attendance?anomalies=1')->json('data'));
+        $this->assertCount(2, $this->getJson('/api/attendance?date_from=2026-03-03&date_to=2026-03-03')->json('data'));
+        $this->getJson('/api/attendance/stats?date_from=2027-01-01&date_to=2027-01-02')->assertJsonPath('data.attendance_rate', null);
+        $this->getJson('/api/attendance?date_from=2026-03-03&date_to=2026-03-01')->assertUnprocessable();
+    }
+
+    public function test_detection_sets_and_removes_flags(): void
+    {
+        $employee = $this->employee();
+        $foreign = $this->employee($this->department(tenant: 2));
+        $yesterday = now()->subDay()->toDateString();
+        $odd = $this->day($employee, $yesterday);
+        $wasOdd = $this->day($employee, now()->subDays(2)->toDateString(), more: ['is_anomaly' => true]);
+        $this->day($employee, now()->subDays(3)->toDateString(), 'absent');
+        $this->day($foreign, $yesterday);
+        Http::fake(['*/analyze/anomalies' => Http::response(['results' => [['is_anomaly' => true, 'score' => -0.1], ['is_anomaly' => false, 'score' => 0.1]]])]);
+        $this->as($this->user('manager'))->postJson('/api/attendance/detect-anomalies')->assertForbidden();
+        $this->as($this->user())->postJson('/api/attendance/detect-anomalies')->assertOk()->assertJsonPath('data.anomalies', 1);
+        $this->assertTrue($odd->refresh()->is_anomaly);
+        $this->assertFalse($wasOdd->refresh()->is_anomaly);
+        Http::assertSent(fn ($r) => count($r['records']) === 2 && $r['records'][0] == [
+            'employee_id' => $employee->id, 'date' => $yesterday, 'check_in' => '08:30', 'check_out' => '17:00', 'hours_worked' => 8.5,
         ]);
-
-        $response->assertStatus(422);
     }
 }

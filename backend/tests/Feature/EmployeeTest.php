@@ -2,226 +2,166 @@
 
 namespace Tests\Feature;
 
+use App\Models\Department;
 use App\Models\Employee;
+use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
 class EmployeeTest extends TestCase
 {
-    /**
-     * Test listing employees.
-     */
-    public function test_admin_can_list_employees(): void
+    private function data(Department $department, array $more = []): array
     {
-        $user = $this->authenticateUser('admin');
-        $this->createEmployee($user->tenant_id);
-        $this->createEmployee($user->tenant_id);
-
-        $response = $this->getJson('/api/employees');
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'success',
-                'data' => [
-                    'data' => [
-                        '*' => ['id', 'first_name', 'last_name', 'email', 'employee_code', 'status'],
-                    ],
-                ],
-            ]);
+        return $more + [
+            'department_id' => $department->id, 'position_id' => $department->positions()->first()->id, 'employee_code' => 'NEW1',
+            'first_name' => 'Jane', 'last_name' => 'Doe', 'email' => 'jane@example.com', 'hire_date' => '2024-01-15', 'salary' => 75000,
+        ];
     }
 
-    /**
-     * Test creating an employee.
-     */
-    public function test_admin_can_create_employee(): void
+    public function test_admin_creates_changes_and_deletes(): void
     {
-        $user = $this->authenticateUser('admin');
-        $department = $this->createDepartment($user->tenant_id);
-        $position = $this->createPosition($department->id, $user->tenant_id);
-
-        $response = $this->postJson('/api/employees', [
-            'department_id' => $department->id,
-            'position_id' => $position->id,
-            'employee_code' => 'EMP9999',
-            'first_name' => 'Jane',
-            'last_name' => 'Doe',
-            'email' => 'jane.doe@example.com',
-            'phone' => '+1-555-123-4567',
-            'hire_date' => '2024-01-15',
-            'salary' => 75000,
-        ]);
-
-        $response->assertStatus(201)
-            ->assertJson([
-                'success' => true,
-                'message' => 'Employee created successfully',
-            ])
-            ->assertJsonPath('data.first_name', 'Jane')
-            ->assertJsonPath('data.last_name', 'Doe')
-            ->assertJsonPath('data.status', 'active');
-
-        $this->assertDatabaseHas('employees', [
-            'employee_code' => 'EMP9999',
-            'email' => 'jane.doe@example.com',
-        ]);
+        $admin = $this->user();
+        $department = $this->department();
+        $id = $this->as($admin)->postJson('/api/employees', $this->data($department))->assertCreated()
+            ->assertJsonPath('data.status', 'active')->assertJsonPath('data.hire_date', '2024-01-15')->assertJsonPath('data.department.name', 'Engineering')->json('data.id');
+        $this->putJson("/api/employees/$id", ['salary' => 80000])->assertOk()->assertJsonPath('data.salary', 80000)->assertJsonPath('data.first_name', 'Jane');
+        $this->deleteJson("/api/employees/$id")->assertNoContent();
+        $this->getJson("/api/employees/$id")->assertNotFound();
+        $this->assertSoftDeleted('employees', ['id' => $id]);
     }
 
-    /**
-     * Test creating employee with invalid data fails.
-     */
-    public function test_create_employee_fails_with_invalid_data(): void
+    public function test_bad_data_is_refused(): void
     {
-        $this->authenticateUser('admin');
-
-        $response = $this->postJson('/api/employees', [
-            'first_name' => '',
-            'email' => 'not-valid',
-        ]);
-
-        $response->assertStatus(422);
+        $ours = $this->department();
+        $other = $this->department('Sales');
+        $foreign = $this->department(tenant: 2);
+        $this->employee($ours, data: ['employee_code' => 'TAKEN']);
+        $this->employee($foreign, data: ['employee_code' => 'NEW1']); // another company may use the same code
+        $foreignPosition = $foreign->positions()->first()->id;
+        $this->as($this->user());
+        foreach ([
+            ['employee_code' => 'TAKEN'], ['email' => 'no'], ['salary' => -1], ['hire_date' => 'soon'], ['status' => 'on_leave'],
+            ['position_id' => $other->positions()->first()->id],
+            ['department_id' => $foreign->id, 'position_id' => $foreignPosition],
+        ] as $change) {
+            $this->postJson('/api/employees', $this->data($ours, $change))->assertUnprocessable();
+        }
+        $this->postJson('/api/employees', $this->data($ours))->assertCreated();
     }
 
-    /**
-     * Test showing a specific employee.
-     */
-    public function test_admin_can_view_employee(): void
+    public function test_last_day_follows_the_status(): void
     {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        $response = $this->getJson("/api/employees/{$employee->id}");
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'success',
-                'data' => [
-                    'id', 'first_name', 'last_name', 'email',
-                    'department', 'position',
-                ],
-            ]);
+        $id = $this->employee()->id;
+        $this->as($this->user());
+        $this->putJson("/api/employees/$id", ['status' => 'resigned'])->assertJsonPath('data.resign_date', now()->toDateString());
+        $this->putJson("/api/employees/$id", ['resign_date' => '2025-03-31'])->assertJsonPath('data.resign_date', '2025-03-31');
+        $this->putJson("/api/employees/$id", ['resign_date' => '2020-01-01'])->assertUnprocessable(); // before the first day
+        $this->putJson("/api/employees/$id", ['status' => 'active'])->assertJsonPath('data.resign_date', null);
     }
 
-    /**
-     * Test updating an employee.
-     */
-    public function test_admin_can_update_employee(): void
+    public function test_who_sees_whom(): void
     {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        $response = $this->putJson("/api/employees/{$employee->id}", [
-            'first_name' => 'Updated',
-            'last_name' => 'Name',
-            'salary' => 80000,
-        ]);
-
-        $response->assertStatus(200)
-            ->assertJson([
-                'success' => true,
-                'message' => 'Employee updated successfully',
-            ])
-            ->assertJsonPath('data.first_name', 'Updated')
-            ->assertJsonPath('data.last_name', 'Name');
-
-        $this->assertDatabaseHas('employees', [
-            'id' => $employee->id,
-            'first_name' => 'Updated',
-            'salary' => 80000,
-        ]);
-    }
-
-    /**
-     * Test deleting an employee.
-     */
-    public function test_admin_can_delete_employee(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $employee = $this->createEmployee($user->tenant_id);
-
-        $response = $this->deleteJson("/api/employees/{$employee->id}");
-
-        $response->assertStatus(200)
-            ->assertJson([
-                'success' => true,
-                'message' => 'Employee deleted successfully',
-            ]);
-
-        $this->assertDatabaseMissing('employees', [
-            'id' => $employee->id,
-        ]);
-    }
-
-    /**
-     * Test employee listing with status filter.
-     */
-    public function test_can_filter_employees_by_status(): void
-    {
-        $user = $this->authenticateUser('admin');
-        $this->createEmployee($user->tenant_id, ['status' => 'active']);
-        $this->createEmployee($user->tenant_id, ['status' => 'resigned', 'resign_date' => now()]);
-
-        $response = $this->getJson('/api/employees?status=active');
-
-        $response->assertStatus(200);
-        $data = $response->json('data.data');
-        foreach ($data as $employee) {
-            $this->assertEquals('active', $employee['status']);
+        $engineering = $this->department();
+        $sales = $this->department('Sales');
+        $manager = $this->user('manager');
+        $worker = $this->user('employee');
+        $lead = $this->employee($engineering, $manager);
+        $own = $this->employee($engineering, $worker);
+        $colleague = $this->employee($sales);
+        $foreign = $this->employee($this->department(tenant: 2));
+        $sees = [
+            'admin' => [$this->user(), [$lead->id, $own->id, $colleague->id]],
+            'manager' => [$manager, [$lead->id, $own->id]],
+            'employee' => [$worker, [$own->id]],
+            'account without employee' => [$this->user('employee'), []],
+            'manager without employee' => [$this->user('manager'), []],
+        ];
+        foreach ($sees as $who => [$user, $ids]) {
+            $this->as($user);
+            $this->assertEqualsCanonicalizing($ids, $this->getJson('/api/employees')->assertOk()->json('data.*.id'), $who);
+            foreach ([$lead, $own, $colleague, $foreign] as $employee) {
+                $status = in_array($employee->id, $ids, true) ? 200 : ($employee->tenant_id === 1 ? 403 : 404);
+                $this->getJson("/api/employees/{$employee->id}")->assertStatus($status);
+                $expected = $user->isAdmin() ? ($employee->tenant_id === 1 ? 200 : 404) : ($employee->tenant_id === 1 ? 403 : 404);
+                $this->putJson("/api/employees/{$employee->id}", ['phone' => '1'])->assertStatus($expected);
+            }
         }
     }
 
-    /**
-     * Test employee listing with search.
-     */
-    public function test_can_search_employees(): void
+    public function test_salary_is_for_the_admin_and_the_person(): void
     {
-        $user = $this->authenticateUser('admin');
-        $this->createEmployee($user->tenant_id, [
-            'first_name' => 'UniqueSearchName',
-            'last_name' => 'TestPerson',
-        ]);
-
-        $response = $this->getJson('/api/employees?search=UniqueSearchName');
-
-        $response->assertStatus(200);
-        $data = $response->json('data.data');
-        $this->assertNotEmpty($data);
-        $this->assertEquals('UniqueSearchName', $data[0]['first_name']);
+        $department = $this->department();
+        $manager = $this->user('manager');
+        $worker = $this->user('employee');
+        $this->employee($department, $manager);
+        $id = $this->employee($department, $worker)->id;
+        $this->as($this->user())->getJson("/api/employees/$id")->assertJsonPath('data.salary', 60000);
+        $this->as($worker)->getJson("/api/employees/$id")->assertJsonPath('data.salary', 60000);
+        $this->as($manager)->getJson("/api/employees/$id")->assertOk()->assertJsonMissingPath('data.salary');
     }
 
-    /**
-     * Test employee creation requires unique employee code.
-     */
-    public function test_employee_code_must_be_unique(): void
+    public function test_search_filter_and_sort(): void
     {
-        $user = $this->authenticateUser('admin');
-        $department = $this->createDepartment($user->tenant_id);
-        $position = $this->createPosition($department->id, $user->tenant_id);
+        $department = $this->department();
+        $this->employee($department, data: ['first_name' => 'Alice', 'last_name' => 'Johnson', 'hire_date' => '2025-01-01']);
+        $this->employee($department, data: ['first_name' => 'Bob', 'last_name' => 'Johnson', 'status' => 'resigned', 'resign_date' => '2025-02-01']);
+        $this->employee($this->department('100% Sales'), data: ['first_name' => 'Zoe', 'last_name' => 'Hundred']);
+        $this->as($this->user());
+        $names = fn (string $query) => $this->getJson("/api/employees?$query")->assertOk()->json('data.*.first_name');
+        $this->assertSame(['Alice'], $names('search=alice+johnson'));
+        $this->assertSame([], $names('search=%25'));
+        $this->assertSame(['Bob'], $names('status=resigned'));
+        $this->assertSame(['Zoe'], $names('department_id='.Department::where('name', '100% Sales')->value('id')));
+        $this->assertSame(['Zoe', 'Bob', 'Alice'], $names('sort=name&direction=desc'));
+        $this->assertSame(['Zoe'], $names('per_page=2&page=2'));
+        $this->getJson('/api/employees?sort=salary')->assertUnprocessable();
+        $this->getJson('/api/employees?per_page=100000')->assertUnprocessable();
+    }
 
-        // Create first employee
-        Employee::create([
-            'department_id' => $department->id,
-            'position_id' => $position->id,
-            'employee_code' => 'DUPLICATE',
-            'first_name' => 'First',
-            'last_name' => 'Employee',
-            'email' => 'first@example.com',
-            'hire_date' => now(),
-            'salary' => 50000,
-            'status' => 'active',
-            'tenant_id' => $user->tenant_id,
-        ]);
+    public function test_risk_is_calculated_from_the_records(): void
+    {
+        $manager = $this->user('manager');
+        $department = $this->department('Sales');
+        $own = $this->employee($department, $manager);
+        $employee = $this->employee($department, data: ['hire_date' => now()->subMonths(5)]);
+        foreach (['present', 'late', 'absent', 'present'] as $i => $status) {
+            $employee->attendances()->create(['date' => now()->subDays($i + 1), 'status' => $status, 'tenant_id' => 1]);
+        }
+        $employee->attendances()->create(['date' => now()->subDays(200), 'status' => 'absent', 'tenant_id' => 1]); // too old
+        foreach (['approved' => 4, 'rejected' => 9] as $status => $days) {
+            $employee->leaves()->create(['type' => 'annual', 'start_date' => now()->subDays(20), 'end_date' => now()->subDays(10), 'days' => $days, 'reason' => 'x', 'status' => $status, 'tenant_id' => 1]);
+        }
+        Http::fake(['*/predict/turnover' => Http::response(['predictions' => [['risk_score' => 0.42, 'risk_level' => 'medium', 'factors' => ['absence_rate' => 0.5]]]])]);
+        $this->as($manager)->getJson("/api/employees/{$employee->id}/risk")->assertOk()->assertJsonPath('data.risk_level', 'medium');
+        Http::assertSent(fn ($r) => $r->data() == ['employees' => [[
+            'tenure_months' => 5, 'salary' => 60000, 'absence_rate' => 0.25, 'department' => 'Sales', 'recent_leave_days' => 4,
+        ]]]);
+        $this->getJson("/api/employees/{$own->id}/risk")->assertForbidden();
+    }
 
-        // Attempt duplicate
-        $response = $this->postJson('/api/employees', [
-            'department_id' => $department->id,
-            'position_id' => $position->id,
-            'employee_code' => 'DUPLICATE',
-            'first_name' => 'Second',
-            'last_name' => 'Employee',
-            'email' => 'second@example.com',
-            'hire_date' => '2024-01-15',
-            'salary' => 55000,
-        ]);
+    public function test_analysis_service_is_down(): void
+    {
+        $id = $this->employee()->id;
+        Http::fake(['*' => Http::response('secret details', 500)]);
+        $response = $this->as($this->user())->getJson("/api/employees/$id/risk")->assertStatus(503);
+        $this->assertStringNotContainsString('secret', $response->content());
+        $this->getJson('/api/dashboard')->assertOk()->assertJsonPath('data.risk_levels', null)->assertJsonPath('data.headcount', 1);
+    }
 
-        $response->assertStatus(422);
+    public function test_departments(): void
+    {
+        $department = $this->department();
+        $foreign = $this->department(tenant: 2);
+        $employee = $this->employee($department);
+        $this->as($this->user());
+        $this->assertCount(1, $this->getJson('/api/departments')->assertOk()->json('data'));
+        $id = $this->postJson('/api/departments', ['name' => 'Legal', 'code' => 'LEG', 'manager_id' => $employee->id])->assertCreated()->assertJsonPath('data.manager', $employee->full_name)->json('data.id');
+        $this->postJson("/api/departments/$id/positions", ['title' => 'Lawyer', 'level' => 'senior'])->assertCreated();
+        $this->putJson("/api/departments/$id", ['name' => 'Law'])->assertOk()->assertJsonPath('data.positions.0.title', 'Lawyer');
+        $this->putJson("/api/departments/{$foreign->id}", ['name' => 'Law'])->assertNotFound();
+        $employee->delete();
+        $this->deleteJson("/api/departments/{$department->id}")->assertConflict();
+        $this->deleteJson("/api/departments/$id")->assertNoContent();
+        $this->as($this->user('manager'))->postJson('/api/departments', ['name' => 'X', 'code' => 'X'])->assertForbidden();
+        $this->assertSame(1, Employee::withTrashed()->count());
     }
 }

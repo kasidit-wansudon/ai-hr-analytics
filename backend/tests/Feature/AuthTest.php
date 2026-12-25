@@ -7,168 +7,68 @@ use Tests\TestCase;
 
 class AuthTest extends TestCase
 {
-    /**
-     * Test user registration.
-     */
-    public function test_user_can_register(): void
+    private function login(User $user, string $password = 'a long password')
     {
-        $response = $this->postJson('/api/auth/register', [
-            'name' => 'New User',
-            'email' => 'newuser@example.com',
-            'password' => 'Password123!',
-            'password_confirmation' => 'Password123!',
-            'tenant_id' => 1,
-        ]);
-
-        $response->assertStatus(201)
-            ->assertJsonStructure([
-                'success',
-                'message',
-                'data' => [
-                    'user' => ['id', 'name', 'email', 'role', 'tenant_id'],
-                    'token',
-                ],
-            ]);
-
-        $this->assertDatabaseHas('users', [
-            'email' => 'newuser@example.com',
-            'role' => 'employee',
-            'tenant_id' => 1,
-        ]);
+        return $this->postJson('/api/auth/login', ['email' => $user->email, 'password' => $password]);
     }
 
-    /**
-     * Test registration validation fails with invalid data.
-     */
-    public function test_registration_fails_with_invalid_data(): void
+    public function test_login_and_logout(): void
     {
-        $response = $this->postJson('/api/auth/register', [
-            'name' => '',
-            'email' => 'not-an-email',
-            'password' => 'short',
-            'tenant_id' => 1,
-        ]);
-
-        $response->assertStatus(422);
+        $user = $this->user('manager');
+        $token = $this->login($user)->assertOk()->assertJsonPath('user.role', 'manager')->assertJsonMissingPath('user.password')->json('token');
+        $this->withToken($token)->getJson('/api/auth/me')->assertOk()->assertJsonPath('data.email', $user->email);
+        $this->withToken($token)->postJson('/api/auth/logout')->assertNoContent();
+        $this->app['auth']->forgetGuards();
+        $this->withToken($token)->getJson('/api/auth/me')->assertUnauthorized();
     }
 
-    /**
-     * Test registration fails with duplicate email.
-     */
-    public function test_registration_fails_with_duplicate_email(): void
+    public function test_wrong_login(): void
     {
-        User::create([
-            'name' => 'Existing User',
-            'email' => 'existing@example.com',
-            'password' => bcrypt('password'),
-            'role' => 'employee',
-            'tenant_id' => 1,
-        ]);
-
-        $response = $this->postJson('/api/auth/register', [
-            'name' => 'Another User',
-            'email' => 'existing@example.com',
-            'password' => 'Password123!',
-            'password_confirmation' => 'Password123!',
-            'tenant_id' => 1,
-        ]);
-
-        $response->assertStatus(422);
+        $this->login($this->user(), 'wrong')->assertUnauthorized();
+        $this->postJson('/api/auth/login', ['email' => 'nobody@example.com', 'password' => 'x'])->assertUnauthorized();
+        $this->get('/api/auth/me')->assertUnauthorized()->assertJsonStructure(['message']); // no redirect to a page that does not exist
     }
 
-    /**
-     * Test user login with valid credentials.
-     */
-    public function test_user_can_login(): void
+    public function test_guessing_is_slowed_down(): void
     {
-        User::create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-            'password' => bcrypt('Password123!'),
-            'role' => 'employee',
-            'tenant_id' => 1,
-        ]);
-
-        $response = $this->postJson('/api/auth/login', [
-            'email' => 'test@example.com',
-            'password' => 'Password123!',
-        ]);
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'success',
-                'message',
-                'data' => [
-                    'user',
-                    'token',
-                ],
-            ]);
+        $user = $this->user();
+        for ($i = 0; $i < 10; $i++) {
+            $this->login($user, 'wrong')->assertUnauthorized();
+        }
+        $this->login($user)->assertTooManyRequests();
     }
 
-    /**
-     * Test login fails with invalid credentials.
-     */
-    public function test_login_fails_with_invalid_credentials(): void
+    public function test_there_is_no_open_registration(): void
     {
-        User::create([
-            'name' => 'Test User',
-            'email' => 'test@example.com',
-            'password' => bcrypt('Password123!'),
-            'role' => 'employee',
-            'tenant_id' => 1,
-        ]);
-
-        $response = $this->postJson('/api/auth/login', [
-            'email' => 'test@example.com',
-            'password' => 'WrongPassword',
-        ]);
-
-        $response->assertStatus(401)
-            ->assertJson([
-                'success' => false,
-                'message' => 'Invalid credentials',
-            ]);
+        $this->postJson('/api/auth/register', ['name' => 'x', 'email' => 'x@example.com', 'password' => 'a long password', 'role' => 'admin', 'tenant_id' => 1])->assertNotFound();
+        $data = ['name' => 'New', 'email' => 'new@example.com', 'password' => 'a long password', 'role' => 'employee'];
+        $this->postJson('/api/users', $data)->assertUnauthorized();
+        $this->as($this->user('manager'))->postJson('/api/users', $data)->assertForbidden();
+        $this->as($this->user('admin', 5))->postJson('/api/users', $data + ['tenant_id' => 1])->assertCreated();
+        $this->assertSame(5, User::where('email', 'new@example.com')->sole()->tenant_id);
     }
 
-    /**
-     * Test authenticated user can logout.
-     */
-    public function test_user_can_logout(): void
+    public function test_account_for_an_employee(): void
     {
-        $user = $this->authenticateUser();
-
-        $response = $this->postJson('/api/auth/logout');
-
-        $response->assertStatus(200)
-            ->assertJson([
-                'success' => true,
-                'message' => 'Logged out successfully',
-            ]);
+        $employee = $this->employee();
+        $stranger = $this->employee($this->department(tenant: 2));
+        $data = ['name' => 'New', 'email' => 'new@example.com', 'password' => 'a long password', 'role' => 'employee'];
+        $admin = $this->user();
+        $this->as($admin)->postJson('/api/users', $data + ['employee_id' => $stranger->id])->assertUnprocessable();
+        $this->as($admin)->postJson('/api/users', $data + ['employee_id' => $employee->id])->assertCreated()->assertJsonPath('data.employee_id', $employee->id);
+        $this->as($admin)->postJson('/api/users', ['email' => 'other@example.com', 'employee_id' => $employee->id] + $data)->assertUnprocessable();
     }
 
-    /**
-     * Test authenticated user can get profile.
-     */
-    public function test_user_can_get_profile(): void
+    public function test_whoever_leaves_loses_access_at_once(): void
     {
-        $user = $this->authenticateUser();
-
-        $response = $this->getJson('/api/auth/me');
-
-        $response->assertStatus(200)
-            ->assertJsonStructure([
-                'success',
-                'data' => ['id', 'name', 'email', 'role', 'tenant_id'],
-            ]);
-    }
-
-    /**
-     * Test unauthenticated access is rejected.
-     */
-    public function test_unauthenticated_access_is_rejected(): void
-    {
-        $response = $this->getJson('/api/auth/me');
-
-        $response->assertStatus(401);
+        foreach (['resigned', 'deleted'] as $how) {
+            $user = $this->user('employee');
+            $employee = $this->employee(user: $user);
+            $this->login($user)->assertOk();
+            $this->assertSame(1, $user->tokens()->count());
+            $how === 'deleted' ? $employee->delete() : $employee->update(['status' => $how]);
+            $this->assertSame(0, $user->tokens()->count(), $how);
+            $this->login($user)->assertUnauthorized();
+        }
     }
 }

@@ -2,145 +2,88 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Resources\LeaveResource;
 use App\Models\Leave;
-use App\Services\MLServiceClient;
+use App\Services\Metrics;
+use App\Services\MlService;
+use Carbon\CarbonPeriod;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Gate;
 
 class LeaveController extends Controller
 {
-    public function __construct(
-        protected MLServiceClient $mlService
-    ) {}
-
-    /**
-     * Display a listing of leave requests.
-     */
-    public function index(Request $request): JsonResponse
+    public function index(Request $request): AnonymousResourceCollection
     {
-        $query = Leave::with(['employee.department', 'approver'])
-            ->where('tenant_id', $request->user()->tenant_id);
+        $filter = $request->validate([
+            'employee_id' => ['integer'], 'status' => ['in:pending,approved,rejected'], 'type' => ['in:annual,sick,personal,parental'],
+        ]);
+        $leaves = Leave::with('employee', 'decider')
+            ->visibleTo($request->user())
+            ->when($filter['employee_id'] ?? null, fn ($q, $v) => $q->where('employee_id', $v))
+            ->when($filter['status'] ?? null, fn ($q, $v) => $q->where('status', $v))
+            ->when($filter['type'] ?? null, fn ($q, $v) => $q->where('type', $v))
+            ->orderByRaw("case when status = 'pending' then 0 else 1 end")->orderByDesc('start_date')->orderByDesc('id')
+            ->paginate($this->perPage($request));
 
-        if ($request->has('status')) {
-            $query->where('status', $request->input('status'));
-        }
-
-        if ($request->has('type')) {
-            $query->where('type', $request->input('type'));
-        }
-
-        if ($request->has('employee_id')) {
-            $query->where('employee_id', $request->input('employee_id'));
-        }
-
-        $leaves = $query->orderBy('created_at', 'desc')
-            ->paginate($request->input('per_page', 15));
-
-        return $this->success($leaves);
+        return LeaveResource::collection($leaves);
     }
 
-    /**
-     * Store a newly created leave request.
-     */
     public function store(Request $request): JsonResponse
     {
-        $validated = $request->validate([
-            'employee_id' => ['required', 'integer', 'exists:employees,id'],
-            'type' => ['required', 'string', 'in:annual,sick,personal,maternity'],
-            'start_date' => ['required', 'date', 'after_or_equal:today'],
-            'end_date' => ['required', 'date', 'after_or_equal:start_date'],
+        $employee = $this->employeeFor($request);
+        Gate::authorize('act-for', $employee);
+        $data = $request->validate([
+            'type' => ['required', 'in:annual,sick,personal,parental'],
+            // Nobody plans to be ill, so only sick leave can start in the past.
+            'start_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:'.($request->input('type') === 'sick' ? '-30 days' : 'today')],
+            'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date', 'before:+2 years'],
             'reason' => ['required', 'string', 'max:1000'],
         ]);
+        $days = CarbonPeriod::create($data['start_date'], $data['end_date'])->filter(fn (\DateTimeInterface $d) => Carbon::instance($d)->isWeekday())->count();
+        abort_if($days === 0, 422, 'This period has no working day.');
+        $overlap = $employee->leaves()->where('status', '!=', 'rejected')
+            ->where('start_date', '<=', $data['end_date'])->where('end_date', '>=', $data['start_date'])->exists();
+        abort_if($overlap, 422, 'There is a request for a part of this period already.');
 
-        $startDate = Carbon::parse($validated['start_date']);
-        $endDate = Carbon::parse($validated['end_date']);
-        $days = $startDate->diffInWeekdays($endDate) + 1;
+        return LeaveResource::make($employee->leaves()->create($data + ['days' => $days]))->response()->setStatusCode(201);
+    }
 
-        $leave = Leave::create([
-            'employee_id' => $validated['employee_id'],
-            'type' => $validated['type'],
-            'start_date' => $validated['start_date'],
-            'end_date' => $validated['end_date'],
-            'days' => $days,
-            'reason' => $validated['reason'],
-            'status' => 'pending',
-            'tenant_id' => $request->user()->tenant_id,
-        ]);
+    public function approve(Request $request, Leave $leave): LeaveResource
+    {
+        return $this->decide($request, $leave, 'approved');
+    }
 
-        $leave->load(['employee', 'approver']);
+    public function reject(Request $request, Leave $leave): LeaveResource
+    {
+        return $this->decide($request, $leave, 'rejected');
+    }
 
-        return $this->success($leave, 'Leave request submitted successfully', 201);
+    private function decide(Request $request, Leave $leave, string $status): LeaveResource
+    {
+        Gate::authorize('decide-leave', $leave);
+        // The condition is part of the update, so two decisions at the same time cannot both win.
+        $changed = Leave::whereKey($leave->id)->where('status', 'pending')->update(['status' => $status, 'decided_by' => $request->user()->id]);
+        abort_if($changed === 0, 409, 'Somebody has decided about this request already.');
+
+        return LeaveResource::make($leave->refresh());
     }
 
     /**
-     * Approve a leave request.
+     * Forecast for the whole company from the last twelve complete months.
      */
-    public function approve(Request $request, Leave $leave): JsonResponse
+    public function forecast(Request $request, MlService $ml): JsonResponse
     {
-        if ($leave->status !== 'pending') {
-            return $this->error('This leave request has already been processed', 422);
+        $metrics = Metrics::for($request->user());
+        $start = Carbon::today()->startOfMonth();
+        $months = [];
+        for ($i = 12; $i >= 1; $i--) {
+            $month = $start->copy()->subMonths($i);
+            $months[] = ['month' => $month->format('Y-m'), 'days' => $metrics->value('leave_days', $month, $month->copy()->endOfMonth())];
         }
 
-        $leave->update([
-            'status' => 'approved',
-            'approved_by' => $request->user()->id,
-        ]);
-
-        $leave->load(['employee', 'approver']);
-
-        return $this->success($leave, 'Leave request approved');
-    }
-
-    /**
-     * Reject a leave request.
-     */
-    public function reject(Request $request, Leave $leave): JsonResponse
-    {
-        if ($leave->status !== 'pending') {
-            return $this->error('This leave request has already been processed', 422);
-        }
-
-        $leave->update([
-            'status' => 'rejected',
-            'approved_by' => $request->user()->id,
-        ]);
-
-        $leave->load(['employee', 'approver']);
-
-        return $this->success($leave, 'Leave request rejected');
-    }
-
-    /**
-     * Get leave predictions from ML service.
-     */
-    public function predictions(Request $request): JsonResponse
-    {
-        $validated = $request->validate([
-            'department_id' => ['sometimes', 'integer', 'exists:departments,id'],
-            'period' => ['sometimes', 'string', 'in:week,month,quarter'],
-        ]);
-
-        $tenantId = $request->user()->tenant_id;
-
-        // Get historical leave data
-        $historicalLeaves = Leave::where('tenant_id', $tenantId)
-            ->where('status', 'approved')
-            ->where('start_date', '>=', Carbon::now()->subYear()->toDateString())
-            ->with('employee.department')
-            ->get();
-
-        try {
-            $predictions = $this->mlService->predictLeave([
-                'historical_data' => $historicalLeaves->toArray(),
-                'department_id' => $validated['department_id'] ?? null,
-                'period' => $validated['period'] ?? 'month',
-                'tenant_id' => $tenantId,
-            ]);
-
-            return $this->success($predictions);
-        } catch (\Exception $e) {
-            return $this->error('Failed to generate leave predictions: '.$e->getMessage(), 503);
-        }
+        return response()->json(['data' => ['months' => $months, ...$ml->leave(array_column($months, 'days'))]]);
     }
 }

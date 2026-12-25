@@ -2,40 +2,55 @@
 
 namespace App\Http\Controllers;
 
-use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
-use Illuminate\Foundation\Validation\ValidatesRequests;
-use Illuminate\Routing\Controller as BaseController;
+use App\Models\Employee;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 
-abstract class Controller extends BaseController
+abstract class Controller
 {
-    use AuthorizesRequests, ValidatesRequests;
-
     /**
-     * Return a successful JSON response.
+     * Rule for the id of a record of the same company. The exists rule of
+     * Laravel asks the table and knows nothing about companies.
      */
-    protected function success(mixed $data = null, string $message = 'Success', int $code = 200): \Illuminate\Http\JsonResponse
+    protected function ours(Request $request, string $table): Exists
     {
-        return response()->json([
-            'success' => true,
-            'message' => $message,
-            'data' => $data,
-        ], $code);
+        return Rule::exists($table, 'id')->where('tenant_id', $request->user()->tenant_id);
+    }
+
+    protected function perPage(Request $request): int
+    {
+        $valid = $request->validate(['per_page' => ['integer', 'between:1,100'], 'page' => ['integer', 'min:1']]);
+
+        return (int) ($valid['per_page'] ?? 15);
     }
 
     /**
-     * Return an error JSON response.
+     * The period of the request, by default the last 30 days.
+     *
+     * @return array{Carbon, Carbon}
      */
-    protected function error(string $message = 'Error', int $code = 400, mixed $errors = null): \Illuminate\Http\JsonResponse
+    protected function period(Request $request): array
     {
-        $response = [
-            'success' => false,
-            'message' => $message,
-        ];
+        $dates = $request->validate([
+            'date_from' => ['date_format:Y-m-d'],
+            'date_to' => ['date_format:Y-m-d', 'after_or_equal:date_from'],
+        ]);
+        $to = isset($dates['date_to']) ? Carbon::parse($dates['date_to']) : Carbon::today();
 
-        if ($errors !== null) {
-            $response['errors'] = $errors;
-        }
+        return [isset($dates['date_from']) ? Carbon::parse($dates['date_from']) : $to->copy()->subDays(29), $to];
+    }
 
-        return response()->json($response, $code);
+    /**
+     * The employee of the request; without an id the user's own record.
+     */
+    protected function employeeFor(Request $request): Employee
+    {
+        $id = $request->validate(['employee_id' => ['integer', $this->ours($request, 'employees')]])['employee_id'] ?? null;
+        $employee = $id === null ? $request->user()->employee : Employee::find($id);
+        abort_if($employee === null, 422, 'Name an employee: your account does not belong to one.');
+
+        return $employee;
     }
 }
