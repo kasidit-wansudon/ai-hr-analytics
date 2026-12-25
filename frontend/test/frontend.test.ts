@@ -102,3 +102,9 @@ test('format', () => {
   expect(format.factor('dept_sales')).toBe('Department')
   expect(format.factor('absence_rate')).toBe('Absences in the last 90 days')
 })
+
+test('a form sends only what was changed in it', () => {
+  const before = { name: 'Jane', email: 'old@example.com', role: 'employee', employee_id: 3 as number | null }
+  expect(format.changes(before, { ...before, role: 'manager', employee_id: null })).toEqual({ role: 'manager', employee_id: null })
+  expect(format.changes(before, { ...before })).toEqual({})
+})

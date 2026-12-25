@@ -14,6 +14,11 @@ export function daysAgo(days: number, from = new Date()): string {
   return day(new Date(from.getFullYear(), from.getMonth(), from.getDate() - days))
 }
 
+/** The fields of a form that differ from what was loaded. */
+export function changes<T extends object>(before: T, after: T): Partial<T> {
+  return Object.fromEntries(Object.entries(after).filter(([key, value]) => value !== before[key as keyof T])) as Partial<T>
+}
+
 /** Names of the factors that the scoring service returns. */
 export function factor(name: string): string {
   const names: Record<string, string> = {

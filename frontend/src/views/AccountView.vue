@@ -5,7 +5,7 @@ import { api } from '@/api'
 import { messageOf } from '@/api/client'
 import ListState from '@/components/ListState.vue'
 import StatusBadge from '@/components/StatusBadge.vue'
-import { dateTime, resetLink, title } from '@/format'
+import { changes, dateTime, resetLink, title } from '@/format'
 import { useAuthStore } from '@/stores/auth'
 import type { Account, FreeEmployee, ResetCode, Role } from '@/types'
 
@@ -22,9 +22,11 @@ const note = ref({ text: '', bad: false })
 const busy = ref(false)
 const link = computed(() => (reset.value ? resetLink(window.location.origin, reset.value.code) : ''))
 
+const fields = ({ name, email, role, employee }: Account) => ({ name, email, role, employee_id: employee?.id ?? null })
+
 async function show(value: Account) {
   account.value = value
-  form.value = { name: value.name, email: value.email, role: value.role, employee_id: value.employee?.id ?? null }
+  form.value = fields(value)
   employees.value = await api.employeesWithoutAccount()
 }
 
@@ -42,14 +44,15 @@ async function act(action: () => Promise<string>) {
 
 const save = () =>
   act(async () => {
-    const before = account.value?.email
-    const saved = await api.updateAccount(props.id, form.value)
+    const before = fields(account.value!)
+    // Only what was changed here: another admin may have corrected the rest since this page was opened.
+    const saved = await api.updateAccount(props.id, changes(before, form.value))
     if (saved.is_self) {
       await auth.reload() // the own menu and pages depend on it
       if (!auth.isAdmin) return (await router.push('/'), '')
     }
     await show(saved)
-    if (saved.email === before) return 'Saved.'
+    if (saved.email === before.email) return 'Saved.'
     if (saved.is_self) return `Saved. From now on you sign in with ${saved.email}.`
     return `Saved. From now on ${saved.name} signs in with ${saved.email}, and the password stays the same. Tell ${saved.name} about it, because no e-mail is sent.`
   })
