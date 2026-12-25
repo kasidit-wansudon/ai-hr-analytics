@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <title>{{ $title }}</title>
     <style>
-        body { font-family: "DejaVu Sans", sans-serif; font-size: 12px; color: #1f2937; margin: 24px; }
+        body { font-family: "DejaVu Sans", Sarabun, sans-serif; font-size: 12px; color: #1f2937; margin: 24px; }
         h1 { font-size: 22px; margin: 0 0 4px; }
         h2 { font-size: 15px; margin: 28px 0 8px; }
         p { margin: 0; color: #4b5563; }

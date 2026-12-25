@@ -26,6 +26,9 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(60)->by('address|'.$request->ip()),
         ]);
 
+        // The second font of the reports, for Thai letters.
+        config(['dompdf.options.font_dir' => resource_path('fonts'), 'dompdf.options.font_cache' => storage_path('framework/cache')]);
+
         Password::defaults(fn () => Password::min(12));
 
         // Whoever is switched off or leaves loses all tokens. This also stops

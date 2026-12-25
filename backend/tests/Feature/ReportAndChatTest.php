@@ -49,6 +49,17 @@ class ReportAndChatTest extends TestCase
         $this->as($admin)->postJson('/api/reports', ['type' => 'performance'])->assertUnprocessable();
     }
 
+    public function test_thai_letters_have_a_font(): void
+    {
+        Storage::fake('local');
+        $this->employee($this->department('Sales'));
+        $this->as($this->user());
+        $file = fn () => $this->get('/api/reports/'.$this->postJson('/api/reports', ['type' => 'department'])->json('data.id').'/download')->streamedContent();
+        $this->assertStringNotContainsString('Sarabun', $file());
+        $this->employee($this->department('ฝ่ายขาย'));
+        $this->assertStringContainsString('Sarabun-Regular', $file());
+    }
+
     public function test_every_section_has_content(): void
     {
         $employee = $this->employee();
