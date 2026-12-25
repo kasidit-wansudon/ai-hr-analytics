@@ -26,17 +26,18 @@ class LogEntry extends Model
 
     /**
      * Call this in the transaction of the change, so that there is never one without the other.
+     * Without a user it was a command on the server.
      */
-    public static function add(User $by, string $action, Model $about, array $details = []): void
+    public static function add(?User $by, string $action, Model $about, array $details = []): void
     {
         self::create([
-            'user_id' => $by->id,
-            'user_name' => $by->name,
+            'user_id' => $by?->id,
+            'user_name' => $by->name ?? 'a command on the server',
             'action' => $action,
             'subject_id' => $about->getKey(),
             'subject_name' => $about instanceof Employee ? $about->full_name : $about->name,
             'details' => $details,
-            'tenant_id' => $by->tenant_id,
+            'tenant_id' => $by->tenant_id ?? $about->tenant_id,
         ]);
     }
 }

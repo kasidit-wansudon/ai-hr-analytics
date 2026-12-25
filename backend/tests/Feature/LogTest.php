@@ -23,7 +23,7 @@ class LogTest extends TestCase
         $this->patchJson("/api/users/$id", ['role' => 'manager', 'employee_id' => $employee->id])->assertOk(); // no change, no entry
         $code = $this->postJson("/api/users/$id/reset-code")->json('data.code');
         $this->app['auth']->forgetGuards();
-        $this->postJson('/api/auth/reset-password', ['code' => $code, 'password' => 'the second password'])->assertNoContent();
+        $this->postJson('/api/auth/reset-password', ['code' => $code, 'password' => 'the second password'])->assertOk();
         $token = $this->postJson('/api/auth/login', ['email' => 'jane@example.com', 'password' => 'the second password'])->json('token');
         $this->withToken($token)->putJson('/api/auth/password', ['current_password' => 'the second password', 'password' => 'the third password'])->assertNoContent();
         $this->as($admin)->patchJson("/api/users/$id", ['is_active' => false])->assertOk();
@@ -101,7 +101,7 @@ class LogTest extends TestCase
         // The two entries without a session name the company themselves.
         $code = $this->postJson("/api/users/{$user->id}/reset-code")->json('data.code');
         $this->app['auth']->forgetGuards();
-        $this->postJson('/api/auth/reset-password', ['code' => $code, 'password' => 'another long password'])->assertNoContent();
+        $this->postJson('/api/auth/reset-password', ['code' => $code, 'password' => 'another long password'])->assertOk();
         $this->assertCount(3, $this->as($this->user('admin', 2))->entries());
         $this->assertCount(1, $this->as($this->user())->entries());
         // Nobody can change it.

@@ -1,6 +1,9 @@
 <?php
 
 return [
+    // Where people open the page. Commands make links with it.
+    'page_url' => rtrim(env('PAGE_URL', 'http://localhost:3000'), '/'),
+
     // A check-in after this time is late.
     'late_after' => env('HR_LATE_AFTER', '09:15'),
 

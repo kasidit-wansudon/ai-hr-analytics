@@ -217,7 +217,7 @@ class AccountTest extends TestCase
         $this->reset('wrong')->assertUnprocessable();
         $this->reset($stored['code_hash'])->assertUnprocessable(); // whoever reads the database cannot use it
         $this->reset($code, 'short')->assertUnprocessable()->assertJsonValidationErrors('password');
-        $this->reset($code)->assertNoContent(); // the mistake before did not use it up
+        $this->reset($code)->assertOk()->assertExactJson(['data' => ['email' => $user->email]]); // the mistake before did not use it up
         $this->reset($code, 'a third long password')->assertUnprocessable();
         $this->with($session)->getJson('/api/auth/me')->assertUnauthorized();
         $this->with($adminToken)->getJson('/api/auth/me')->assertOk();

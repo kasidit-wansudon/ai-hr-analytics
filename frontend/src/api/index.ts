@@ -33,7 +33,7 @@ export const api = {
   logout: () => client.post('/auth/logout'),
   me: () => data<User>(client.get('/auth/me')),
   changePassword: (current_password: string, password: string) => client.put('/auth/password', { current_password, password }),
-  resetPassword: (code: string, password: string) => client.post('/auth/reset-password', { code, password }),
+  resetPassword: (code: string, password: string) => data<{ email: string }>(client.post('/auth/reset-password', { code, password })),
 
   accounts: (params: Params) => get<Page<Account>>('/users', params),
   account: (id: number) => data<Account>(client.get(`/users/${id}`)),
