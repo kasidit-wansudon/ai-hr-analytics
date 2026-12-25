@@ -84,10 +84,14 @@ class Metrics
     /** @return array<string, int> label => approved days inside the period */
     private function leaveDays(Carbon $from, Carbon $to, string $label): array
     {
-        return $this->records(Leave::query())
-            ->where('leaves.status', 'approved')->touching($from->toDateString(), $to->toDateString())
-            ->selectRaw("$label as label, leaves.start_date, leaves.end_date, leaves.days")->get()
-            ->groupBy('label')->map(fn (Collection $leaves) => $leaves->sum(WorkingDays::inside($this->tenantId, $from, $to)))
+        $leaves = $this->records(Leave::query())->where('leaves.status', 'approved')->touching($from->toDateString(), $to->toDateString());
+        $inside = fn ($q) => $q->where('leaves.start_date', '>=', $from->toDateString())->where('leaves.end_date', '<=', $to->toDateString());
+        // The database adds up what is completely inside; only the rest has to be divided here.
+        $whole = $leaves->clone()->where($inside)->selectRaw("$label as label, sum(leaves.days) as value")->groupBy('label')->toBase()->pluck('value', 'label');
+        $parts = $leaves->clone()->whereNot($inside)->selectRaw("$label as label, leaves.start_date, leaves.end_date, leaves.days")->get()
+            ->groupBy('label')->map(fn (Collection $leaves) => $leaves->sum(WorkingDays::inside($this->tenantId, $from, $to)));
+
+        return $whole->keys()->merge($parts->keys())->unique()->mapWithKeys(fn (int|string $label) => [$label => (int) $whole->get($label) + $parts->get($label, 0)])
             ->filter()->sortKeys()->all();
     }
 
