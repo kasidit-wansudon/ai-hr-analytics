@@ -4,6 +4,8 @@ namespace Tests\Feature;
 
 use App\Models\Employee;
 use App\Models\Leave;
+use App\Services\WorkingDays;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -34,6 +36,18 @@ class LeaveTest extends TestCase
         $ask('2026-04-02', '2026-04-01')->assertUnprocessable();
         Leave::query()->update(['status' => 'rejected']);
         $ask('2026-03-10', '2026-03-11')->assertCreated(); // a rejected request does not block
+    }
+
+    public function test_a_day_without_midnight_counts(): void
+    {
+        date_default_timezone_set('America/Santiago'); // on 2027-09-05 the clock goes from 23:59 to 01:00
+        try {
+            $count = fn (string $from, string $to) => WorkingDays::count(1, Carbon::parse($from), Carbon::parse($to));
+            $this->assertSame(2, $count('2027-09-03', '2027-09-06'));
+            $this->assertSame(1, $count('2027-09-05', '2027-09-06'));
+        } finally {
+            date_default_timezone_set(config('app.timezone'));
+        }
     }
 
     public function test_who_decides(): void

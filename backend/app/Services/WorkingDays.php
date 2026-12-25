@@ -19,7 +19,8 @@ class WorkingDays
             ->whereBetween('date', [$from->toDateString(), $to->toDateString()])->get()
             ->map(fn (Holiday $h) => $h->date->toDateString())->flip();
 
-        return CarbonPeriod::create($from, $to)
+        // In UTC: where the clock changes at midnight, a day has no 00:00 and the last day would be missed.
+        return CarbonPeriod::create($from->toDateString().' UTC', $to->toDateString().' UTC')
             ->filter(fn (DateTimeInterface $d) => Carbon::instance($d)->isWeekday() && ! $holidays->has($d->format('Y-m-d')))
             ->count();
     }
