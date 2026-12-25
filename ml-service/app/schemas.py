@@ -1,172 +1,117 @@
-"""Pydantic models for all request/response types."""
+"""Requests and answers of the service."""
 
-from typing import Dict, List, Optional
+from datetime import date
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
-
-# --- Turnover Prediction ---
+HourMinute = Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$", description="HH:MM")
 
 
 class EmployeeFeatures(BaseModel):
-    """Input features for turnover prediction."""
+    """What the turnover score is made of."""
 
-    tenure_months: int = Field(..., ge=0, description="Months of employment")
-    salary: float = Field(..., gt=0, description="Annual salary")
-    absence_rate: float = Field(
-        ..., ge=0.0, le=1.0, description="Absence rate (0-1)"
+    tenure_months: int = Field(ge=0)
+    salary: float = Field(gt=0, description="Yearly salary")
+    absence_rate: float = Field(ge=0, le=1)
+    performance_score: float | None = Field(
+        default=None, ge=0, le=5, description="Leave out if nobody measured it"
     )
-    performance_score: float = Field(
-        ..., ge=0.0, le=5.0, description="Performance score (0-5)"
-    )
-    department: str = Field(..., description="Department name")
-    recent_leave_days: int = Field(
-        ..., ge=0, description="Leave days taken in last 3 months"
-    )
+    department: str = ""
+    recent_leave_days: int = Field(ge=0, description="Leave days in the last 3 months")
 
 
 class TurnoverPrediction(BaseModel):
-    """Output for turnover prediction."""
+    """Score of one employee."""
 
-    risk_score: float = Field(..., ge=0.0, le=1.0, description="Turnover risk score")
-    factors: Dict[str, float] = Field(
-        ..., description="Top contributing factors with weights"
-    )
-    risk_level: str = Field(
-        ..., description="Risk level: low, medium, or high"
+    risk_score: float = Field(ge=0, le=1)
+    risk_level: Literal["low", "medium", "high"]
+    factors: dict[str, float] = Field(
+        description="What moves the score away from a typical employee; positive means more risk"
     )
 
 
-# --- Attendance / Anomaly Detection ---
+class TurnoverBatchRequest(BaseModel):
+    """Employees to score."""
+
+    employees: list[EmployeeFeatures] = Field(max_length=5000)
+
+
+class TurnoverBatchResponse(BaseModel):
+    """Scores in the order of the request."""
+
+    predictions: list[TurnoverPrediction]
 
 
 class AttendanceRecord(BaseModel):
-    """Single attendance record."""
+    """One working day of one employee."""
 
-    employee_id: str = Field(..., description="Employee identifier")
-    date: str = Field(..., description="Date in YYYY-MM-DD format")
-    check_in: str = Field(..., description="Check-in time in HH:MM format")
-    check_out: str = Field(..., description="Check-out time in HH:MM format")
-    hours_worked: float = Field(..., ge=0, description="Total hours worked")
+    employee_id: int
+    date: date
+    check_in: str = HourMinute
+    check_out: str = HourMinute
+    hours_worked: float = Field(ge=0, le=24)
+
+
+class AnomalyRequest(BaseModel):
+    """Days to check."""
+
+    records: list[AttendanceRecord] = Field(max_length=50_000)
 
 
 class AnomalyResult(BaseModel):
-    """Attendance record with anomaly detection result."""
+    """Verdict about one day."""
 
-    employee_id: str
-    date: str
-    check_in: str
-    check_out: str
-    hours_worked: float
-    is_anomaly: bool = Field(..., description="Whether this record is anomalous")
-    anomaly_score: float = Field(
-        ..., description="Anomaly score (lower = more anomalous)"
-    )
+    is_anomaly: bool
+    score: float = Field(description="Lower means more unusual")
 
 
-class AnomalyDetectionRequest(BaseModel):
-    """Request for anomaly detection."""
+class AnomalyResponse(BaseModel):
+    """Verdicts in the order of the request."""
 
-    records: List[AttendanceRecord]
-
-
-class AnomalyDetectionResponse(BaseModel):
-    """Response for anomaly detection."""
-
-    results: List[AnomalyResult]
+    results: list[AnomalyResult]
     total_anomalies: int
 
 
-class PatternAnalysisRequest(BaseModel):
-    """Request for attendance pattern analysis."""
-
-    records: List[AttendanceRecord]
-
-
-class PatternInsights(BaseModel):
-    """Attendance pattern insights."""
-
-    most_late_day: str = Field(..., description="Day of week with most late arrivals")
-    avg_hours_per_day: float = Field(..., description="Average hours worked per day")
-    avg_check_in_time: str = Field(..., description="Average check-in time")
-    avg_check_out_time: str = Field(..., description="Average check-out time")
-    overtime_frequency: float = Field(
-        ..., description="Fraction of days with overtime (>8h)"
-    )
-    undertime_frequency: float = Field(
-        ..., description="Fraction of days with undertime (<7h)"
-    )
-    total_records_analyzed: int
-
-
-# --- Chat / NLP ---
-
-
-class ChatQuery(BaseModel):
-    """Natural language HR query."""
-
-    question: str = Field(..., description="Natural language question")
-    context_type: Optional[str] = Field(
-        default="general",
-        description="Context type: general, attendance, turnover, policy",
-    )
-
-
-class ChatResponse(BaseModel):
-    """Response for chat queries."""
-
-    answer: str = Field(..., description="Natural language answer")
-    sources: List[str] = Field(
-        default_factory=list, description="Source references"
-    )
-    suggested_sql: Optional[str] = Field(
-        default=None, description="Suggested SQL query"
-    )
-
-
-class ChatHistoryEntry(BaseModel):
-    """A single chat history entry."""
-
-    role: str = Field(..., description="Role: user or assistant")
-    content: str = Field(..., description="Message content")
-
-
-class ChatHistoryResponse(BaseModel):
-    """Response for chat history."""
-
-    history: List[ChatHistoryEntry]
-    total_entries: int
-
-
-# --- Leave Prediction ---
-
-
 class LeaveHistory(BaseModel):
-    """Employee leave history for prediction."""
+    """Leave days of the last months, the oldest first."""
 
-    employee_id: str = Field(..., description="Employee identifier")
-    monthly_leave_counts: List[int] = Field(
-        ..., description="List of monthly leave day counts (recent months)"
-    )
+    monthly_leave_days: list[float] = Field(max_length=120)
 
 
 class LeavePrediction(BaseModel):
-    """Predicted leave days."""
+    """Forecast for the next month."""
 
-    predicted_days: float = Field(
-        ..., ge=0, description="Predicted leave days for next month"
-    )
-    confidence: float = Field(
-        ..., ge=0.0, le=1.0, description="Prediction confidence"
-    )
+    predicted_days: float = Field(ge=0)
+    confidence: float = Field(ge=0, le=1, description="Rule of thumb, not a probability")
 
 
-# --- Health ---
+class Question(BaseModel):
+    """Question of a user."""
+
+    question: str = Field(min_length=1, max_length=1000)
+    # The backend knows the time zone of the company.
+    today: date | None = None
 
 
-class HealthResponse(BaseModel):
-    """Health check response."""
+Metric = Literal[
+    "headcount", "leavers", "attendance_rate", "late_days", "absent_days", "leave_days", "pending_leaves"
+]
 
-    status: str
-    version: str
-    models_loaded: bool
+
+class Interpretation(BaseModel):
+    """What the backend has to count to answer a question. No SQL and no numbers."""
+
+    metric: Metric | None = Field(description="Nothing if the question is about something else")
+    by_department: bool = False
+    date_from: date | None = None
+    date_to: date | None = None
+    method: Literal["rules", "openai"] = "rules"
+
+
+class PolicyAnswer(BaseModel):
+    """Answer from the policy documents."""
+
+    answer: str
+    sources: list[str]
+    method: Literal["search", "openai"] = "search"
