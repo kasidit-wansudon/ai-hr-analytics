@@ -25,6 +25,13 @@ def test_other_endpoints(client):
     assert client.post("/chat/policy", json={"question": "sick leave"}).json()["sources"]
 
 
+def test_a_language_model_that_hangs_leaves_time_for_the_rules(monkeypatch):
+    monkeypatch.setattr(main.settings, "OPENAI_API_KEY", "invented")
+    monkeypatch.setattr(main.settings, "OPENAI_MODEL", "some-model")
+    model = main.openai_client()
+    assert model.timeout * (model.max_retries + 1) <= 20  # the backend waits 25 seconds
+
+
 def test_bad_input_is_refused(client):
     for path, body in [
         ("/analyze/anomalies", {"records": [{**DAY, "check_in": "9 am"}]}),

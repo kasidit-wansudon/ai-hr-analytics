@@ -10,7 +10,8 @@ return [
     'ml' => [
         'url' => env('ML_SERVICE_URL', 'http://127.0.0.1:8001'),
         'key' => env('ML_SERVICE_API_KEY'),
-        'timeout' => (int) env('ML_SERVICE_TIMEOUT', 30),
+        // Less than the 30 seconds after which PHP itself stops, so there is still an answer.
+        'timeout' => (int) env('ML_SERVICE_TIMEOUT', 25),
     ],
 
     'dingtalk' => [

@@ -45,7 +45,9 @@ def openai_client() -> Any | None:
         return None
     from openai import OpenAI
 
-    return OpenAI(api_key=settings.OPENAI_API_KEY, timeout=20, max_retries=1)
+    # Both attempts together have to end before the backend stops waiting (25 seconds),
+    # or the answer by rules comes too late.
+    return OpenAI(api_key=settings.OPENAI_API_KEY, timeout=9, max_retries=1)
 
 
 @app.get("/health")
