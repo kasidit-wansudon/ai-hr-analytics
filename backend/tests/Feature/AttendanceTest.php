@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Attendance;
 use App\Models\Employee;
 use App\Services\AnomalyDetector;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -159,6 +160,51 @@ class AttendanceTest extends TestCase
         $this->postJson('/api/holidays', ['date' => '2026-03-06', 'name' => 'Founding day'])->assertCreated();
         $this->artisan('attendance:record-absences')->expectsOutput('Company 1: 0 absences')->assertSuccessful();
         $this->assertSame(0, Attendance::where('status', 'absent')->count());
+    }
+
+    public function test_whoever_comes_back_was_not_absent_before(): void
+    {
+        $this->travelTo('2026-03-02 08:00');
+        $department = $this->department();
+        $came = $this->employee($department);
+        $back = $this->employee($department, data: ['status' => 'resigned', 'resign_date' => '2026-01-31']);
+        foreach (['2026-04-02', '2026-04-03', '2026-04-06', '2026-04-07'] as $day) {
+            $this->day($came, $day);
+        }
+        $this->travelTo('2026-04-06 10:00');
+        $this->as($this->user())->putJson("/api/employees/{$back->id}", ['status' => 'active'])->assertOk();
+        $this->travelTo('2026-04-08 01:00');
+        $this->artisan('attendance:record-absences')->expectsOutput('Company 1: 1 absence')->assertSuccessful();
+        $this->assertSame('2026-04-07', $back->attendances()->sole()->date->toDateString());
+    }
+
+    public function test_a_holiday_entered_by_mistake_loses_no_absence(): void
+    {
+        $this->travelTo('2026-03-02 08:00');
+        foreach ([1, 2] as $tenant) {
+            $department = $this->department(tenant: $tenant);
+            $this->day($this->employee($department), '2026-03-10');
+            $this->employee($department)->attendances()->create(['date' => '2026-03-10', 'status' => 'absent', 'tenant_id' => $tenant]);
+        }
+        $absent = fn () => Attendance::withoutGlobalScopes()->where('status', 'absent')->orderBy('tenant_id')->pluck('tenant_id')->all();
+        $this->travelTo('2026-05-04 10:00'); // longer ago than the command looks back
+        $id = $this->as($this->user())->postJson('/api/holidays', ['date' => '2026-03-10', 'name' => 'Wrong day'])->assertCreated()->json('data.id');
+        $this->assertSame([2], $absent());
+        $this->deleteJson("/api/holidays/$id")->assertOk();
+        $this->assertSame([1, 2], $absent());
+    }
+
+    public function test_absences_of_a_very_large_company(): void
+    {
+        $this->travelTo('2026-03-04 01:00');
+        $this->user();
+        $first = $this->employee();
+        $this->day($first, '2026-03-03');
+        $person = ['department_id' => $first->department_id, 'position_id' => $first->position_id, 'first_name' => 'x', 'last_name' => 'x', 'hire_date' => '2024-01-15', 'salary' => 1, 'tenant_id' => 1, 'created_at' => '2024-01-15 08:00'];
+        foreach (array_chunk(range(1, 6000), 1000) as $some) { // more than SQLite takes in one command
+            DB::table('employees')->insert(array_map(fn (int $n) => $person + ['employee_code' => "X$n", 'email' => "x$n@example.com"], $some));
+        }
+        $this->artisan('attendance:record-absences')->expectsOutput('Company 1: 6000 absences')->assertSuccessful();
     }
 
     public function test_a_large_company_is_checked_in_groups_of_employees(): void

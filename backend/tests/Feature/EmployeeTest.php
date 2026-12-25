@@ -135,7 +135,7 @@ class EmployeeTest extends TestCase
         $manager = $this->user('manager');
         $department = $this->department('Sales');
         $own = $this->employee($department, $manager);
-        $employee = $this->employee($department, data: ['hire_date' => now()->subMonths(5)]);
+        $employee = $this->employee($department, data: ['hire_date' => now()->subMonthsNoOverflow(5)]);
         foreach (['present', 'late', 'absent', 'present'] as $i => $status) {
             $employee->attendances()->create(['date' => now()->subDays($i + 1), 'status' => $status, 'tenant_id' => 1]);
         }

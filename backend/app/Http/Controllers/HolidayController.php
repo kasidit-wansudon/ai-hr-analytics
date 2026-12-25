@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Attendance;
 use App\Models\Holiday;
 use App\Models\LogEntry;
+use App\Services\Absences;
 use App\Services\WorkingDays;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -43,6 +44,9 @@ class HolidayController extends Controller
     {
         $recounted = WorkingDays::inTurn($holiday->tenant_id, function () use ($request, $holiday) {
             $holiday->delete();
+            if ($holiday->date->isBefore(today())) { // adding it took the absences away
+                Absences::record($holiday->tenant_id, $holiday->date);
+            }
 
             return $this->recount($request, $holiday, 'holiday.removed');
         });
