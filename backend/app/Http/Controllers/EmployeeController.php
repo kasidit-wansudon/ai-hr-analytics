@@ -49,13 +49,12 @@ class EmployeeController extends Controller
     public function store(Request $request): JsonResponse
     {
         Gate::authorize('manage-company');
-        $data = $this->validated($request);
-        $employee = DB::transaction(function () use ($data, $request) {
+        $employee = $this->saveOnce(fn () => $this->validated($request), fn (array $data) => DB::transaction(function () use ($data, $request) {
             $employee = Employee::create($data);
             LogEntry::add($request->user(), 'salary.set', $employee, ['from' => null, 'to' => $employee->salary]);
 
             return $employee;
-        });
+        }, attempts: 5));
 
         return EmployeeResource::make($employee->refresh())->response()->setStatusCode(201);
     }
@@ -75,9 +74,8 @@ class EmployeeController extends Controller
     public function update(Request $request, Employee $employee): EmployeeResource
     {
         Gate::authorize('manage-company');
-        $data = $this->validated($request, $employee);
         // Whoever leaves cannot sign in any more, and that may be the last admin.
-        $employee = Admins::keepOne($request->user()->tenant_id, function () use ($data, $request, $employee) {
+        $employee = $this->saveOnce(fn () => $this->validated($request, $employee), fn (array $data) => Admins::keepOne($request->user()->tenant_id, function () use ($data, $request, $employee) {
             $employee = Employee::lockForUpdate()->findOrFail($employee->id);
             $before = $employee->only('salary', 'status');
             $employee->update($data);
@@ -88,7 +86,7 @@ class EmployeeController extends Controller
             }
 
             return $employee;
-        });
+        }));
 
         return EmployeeResource::make($employee->refresh());
     }

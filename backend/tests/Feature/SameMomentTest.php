@@ -2,12 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Models\Department;
+use App\Models\Employee;
+use App\Models\Holiday;
+use App\Models\Leave;
 use App\Models\LogEntry;
 use App\Models\User;
 use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
@@ -38,53 +43,81 @@ class SameMomentTest extends TestCase
     }
 
     /**
-     * Asks six times at once for an account with the same address.
+     * Sends requests at once that all want the same value.
      *
+     * @param  list<array{string, string, array}>  $requests  method, address and data
      * @return array<int, array{status: int, body: array}> the refused requests last
      */
-    private function askTogether(array $data = []): array
+    private function askTogether(string $value, array $requests): array
     {
         $token = $this->user()->createToken('web', expiresAt: now()->addDay())->plainTextToken;
-        $meeting = storage_path('framework/testing/'.uniqid('same-moment-'));
-        File::ensureDirectoryExists($meeting);
-        $requests = 6;
+        // One closure in a line: the package that sends them to the processes cannot tell more apart.
         $tasks = [];
-        foreach (range(1, $requests) as $n) {
-            $tasks[] = static function () use ($token, $meeting, $requests, $data, $n) {
-                // Nobody saves before everybody has seen that the address is free.
-                DB::listen(function (QueryExecuted $query) use ($meeting, $requests, $n) {
-                    if (str_contains($query->sql, 'count(*)') && in_array('new@example.com', $query->bindings, true) && ! file_exists("$meeting/$n")) {
-                        touch("$meeting/$n");
-                        for ($i = 0; $i < 1000 && count(glob("$meeting/*")) < $requests; $i++) {
-                            usleep(10_000);
-                        }
-                    }
-                });
-                $request = Request::create('/api/users', 'POST', $data + ['name' => "New $n", 'email' => 'new@example.com', 'role' => 'employee'], server: [
+        foreach ($requests as [$method, $url, $data]) {
+            $tasks[] = static function () use ($method, $url, $data, $token) {
+                $response = app(Kernel::class)->handle(Request::create($url, $method, $data, server: [
                     'HTTP_ACCEPT' => 'application/json', 'HTTP_AUTHORIZATION' => "Bearer $token",
-                ]);
-                $response = app(Kernel::class)->handle($request);
+                ]));
 
                 return ['status' => $response->getStatusCode(), 'body' => json_decode($response->getContent(), true)];
             };
         }
+
+        return collect($this->together($value, $tasks))->sortBy('status')->values()->all();
+    }
+
+    /**
+     * Runs every task in a process of its own. Nobody saves before everybody
+     * has seen that the value is free.
+     */
+    private function together(string $value, array $tasks): array
+    {
+        $meeting = storage_path('framework/testing/'.uniqid('same-moment-'));
+        File::ensureDirectoryExists($meeting);
+        $all = count($tasks);
+        foreach ($tasks as $n => $task) {
+            $tasks[$n] = static function () use ($task, $meeting, $all, $value, $n) {
+                DB::listen(function (QueryExecuted $query) use ($meeting, $all, $value, $n) {
+                    if (str_contains($query->sql, 'count(*)') && in_array($value, $query->bindings, true) && ! file_exists("$meeting/$n")) {
+                        touch("$meeting/$n");
+                        for ($i = 0; $i < 1000 && count(glob("$meeting/*")) < $all; $i++) {
+                            usleep(10_000);
+                        }
+                    }
+                });
+
+                return $task();
+            };
+        }
         try {
             $answers = Concurrency::driver('process')->run($tasks);
-            $this->assertCount($requests, File::files($meeting));
+            $this->assertCount($all, File::files($meeting));
         } finally {
             File::deleteDirectory($meeting);
         }
 
-        return collect($answers)->sortBy('status')->values()->all();
+        return $answers;
+    }
+
+    /** Six requests for a new account with the same address. */
+    private function askForAccounts(array $data = []): array
+    {
+        return $this->askTogether('new@example.com', array_map(
+            fn (int $n) => ['POST', '/api/users', $data + ['name' => "New $n", 'email' => 'new@example.com', 'role' => 'employee']], range(1, 6)));
+    }
+
+    /** One is saved, all others get the usual answer. */
+    private function assertOneWins(int $status, string $field, string $message, array $answers): void
+    {
+        $this->assertSame([$status, ...array_fill(1, count($answers) - 1, 422)], array_column($answers, 'status'), json_encode($answers));
+        foreach (array_slice($answers, 1) as $answer) {
+            $this->assertSame([$field => [$message]], $answer['body']['errors']);
+        }
     }
 
     public function test_one_address_asked_for_by_many_requests_makes_one_account(): void
     {
-        $answers = $this->askTogether();
-        $this->assertSame([201, 422, 422, 422, 422, 422], array_column($answers, 'status'));
-        foreach (array_slice($answers, 1) as $answer) {
-            $this->assertSame(['email' => ['The email has already been taken.']], $answer['body']['errors']);
-        }
+        $this->assertOneWins(201, 'email', 'The email has already been taken.', $this->askForAccounts());
         $this->assertSame(1, User::where('email', 'new@example.com')->count());
         $this->assertSame(1, LogEntry::where('action', 'account.created')->count());
     }
@@ -92,9 +125,56 @@ class SameMomentTest extends TestCase
     public function test_many_requests_that_are_all_refused_do_not_block_each_other(): void
     {
         $left = $this->employee(data: ['status' => 'resigned', 'resign_date' => '2025-01-01']);
-        $answers = $this->askTogether(['employee_id' => $left->id]);
+        $answers = $this->askForAccounts(['employee_id' => $left->id]);
         $this->assertSame(array_fill(0, 6, 422), array_column($answers, 'status'));
         $this->assertSame(['This employee has an account already or has left the company.'], array_values(array_unique(array_column(array_column($answers, 'body'), 'message'))));
         $this->assertSame(0, User::where('email', 'new@example.com')->count());
+    }
+
+    public function test_one_holiday_entered_by_many(): void
+    {
+        $this->employee()->leaves()->create(['type' => 'annual', 'start_date' => '2026-03-09', 'end_date' => '2026-03-13', 'days' => 5, 'reason' => 'x', 'status' => 'approved', 'tenant_id' => 1]);
+        $answers = $this->askTogether('2026-03-11', array_map(fn (int $n) => ['POST', '/api/holidays', ['date' => '2026-03-11', 'name' => "Day $n"]], range(1, 6)));
+        $this->assertOneWins(201, 'date', 'There is a holiday on this day already.', $answers);
+        $this->assertSame([1, 1, 4], [Holiday::count(), LogEntry::count(), Leave::sole()->days]);
+    }
+
+    public function test_one_code_for_new_and_changed_departments(): void
+    {
+        $requests = [['PUT', '/api/departments/'.$this->department()->id, ['code' => 'NEW']]];
+        foreach (range(1, 5) as $n) {
+            $requests[] = ['POST', '/api/departments', ['name' => "Department $n", 'code' => 'NEW']];
+        }
+        $answers = $this->askTogether('NEW', $requests);
+        $this->assertOneWins($answers[0]['status'] === 200 ? 200 : 201, 'code', 'The code has already been taken.', $answers);
+        $this->assertSame(1, Department::where('code', 'NEW')->count());
+    }
+
+    public function test_one_employee_entered_by_many(): void
+    {
+        $department = $this->department();
+        $data = [
+            'department_id' => $department->id, 'position_id' => $department->positions()->first()->id, 'employee_code' => 'NEW',
+            'first_name' => 'Jane', 'last_name' => 'Doe', 'hire_date' => '2024-01-15', 'salary' => 1,
+        ];
+        $answers = $this->askTogether('NEW', array_map(fn (int $n) => ['POST', '/api/employees', $data + ['email' => "new$n@example.com"]], range(1, 6)));
+        $this->assertOneWins(201, 'employee_code', 'The employee code has already been taken.', $answers);
+        $this->assertSame([1, 1], [Employee::count(), LogEntry::count()]);
+    }
+
+    public function test_new_companies_never_share_a_number(): void
+    {
+        foreach ([false, true] as $others) { // also when the database is still empty
+            if ($others) {
+                $this->user('admin', 20);
+            }
+            $tasks = [];
+            foreach (range(1, 6) as $n) {
+                $email = $others ? "later$n@example.com" : "first$n@example.com";
+                $tasks[] = static fn () => Artisan::call('company:create', ['name' => "Admin $n", 'email' => $email, '--no-interaction' => true]);
+            }
+            $this->assertSame(array_fill(0, 6, 0), Concurrency::driver('process')->run($tasks));
+        }
+        $this->assertSame([1, 2, 3, 4, 5, 6, 20, 21, 22, 23, 24, 25, 26], User::orderBy('tenant_id')->pluck('tenant_id')->all());
     }
 }

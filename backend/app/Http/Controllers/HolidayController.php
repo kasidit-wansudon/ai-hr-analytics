@@ -25,15 +25,15 @@ class HolidayController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $data = $request->validate([
+        $check = fn () => $request->validate([
             'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before:2101-01-01', Rule::unique('holidays')->where('tenant_id', $request->user()->tenant_id)],
             'name' => ['required', 'string', 'max:100'],
         ], ['date.unique' => 'There is a holiday on this day already.']);
-        [$holiday, $recounted] = DB::transaction(function () use ($data, $request) {
+        [$holiday, $recounted] = $this->saveOnce($check, fn (array $data) => DB::transaction(function () use ($data, $request) {
             $holiday = Holiday::create($data);
 
             return [$holiday, $this->recount($request, $holiday, 'holiday.added')];
-        });
+        }, attempts: 5));
 
         return response()->json(['data' => $this->show($holiday), 'recounted' => $recounted], 201);
     }

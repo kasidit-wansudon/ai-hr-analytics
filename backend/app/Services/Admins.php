@@ -14,6 +14,7 @@ class Admins
 {
     /**
      * Runs a change that could take the last admin away, and undoes it if it did.
+     * The change can run more than once, so it has to read its records itself.
      *
      * @template T
      *
@@ -31,6 +32,6 @@ class Admins
             abort_unless($admins->get()->contains(fn (User $user) => $user->mayLogIn()), 409, 'This is the last admin of the company. Make somebody else an admin first.');
 
             return $result;
-        });
+        }, attempts: 5); // MySQL ends one of two changes that wait for each other
     }
 }

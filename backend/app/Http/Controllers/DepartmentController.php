@@ -19,14 +19,14 @@ class DepartmentController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $department = Department::create($this->validated($request));
+        $department = $this->saveOnce(fn () => $this->validated($request), Department::create(...));
 
         return response()->json(['data' => $this->show($department)], 201);
     }
 
     public function update(Request $request, Department $department): JsonResponse
     {
-        $department->update($this->validated($request, $department));
+        $this->saveOnce(fn () => $this->validated($request, $department), $department->update(...));
 
         return response()->json(['data' => $this->show($department)]);
     }

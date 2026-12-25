@@ -3,6 +3,8 @@
 namespace App\Http\Controllers;
 
 use App\Models\Employee;
+use Closure;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Validation\Rule;
@@ -17,6 +19,28 @@ abstract class Controller
     protected function ours(Request $request, string $table): Exists
     {
         return Rule::exists($table, 'id')->where('tenant_id', $request->user()->tenant_id);
+    }
+
+    /**
+     * Saves what must exist only once. Another request can take the value
+     * after the check and before this one saves. Then the check is asked again,
+     * so that whoever is second gets its usual answer.
+     *
+     * @template T
+     *
+     * @param  Closure(): array  $check
+     * @param  Closure(array): T  $save
+     * @return T
+     */
+    protected function saveOnce(Closure $check, Closure $save): mixed
+    {
+        $data = $check();
+        try {
+            return $save($data);
+        } catch (UniqueConstraintViolationException $e) {
+            $check();
+            throw $e;
+        }
     }
 
     protected function perPage(Request $request): int

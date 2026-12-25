@@ -7,7 +7,6 @@ use App\Models\Employee;
 use App\Models\LogEntry;
 use App\Models\User;
 use App\Services\Admins;
-use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -52,7 +51,7 @@ class AccountController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        $data = $request->validate([
+        $check = fn () => $request->validate([
             'name' => ['required', 'string', 'max:255'],
             'email' => ['required', 'string', 'email', 'max:255', 'unique:users'],
             // Without one nobody can sign in until the person has used a reset link.
@@ -60,12 +59,13 @@ class AccountController extends Controller
             'role' => ['required', 'in:admin,manager,employee'],
             'employee_id' => ['nullable', 'integer', $this->ours($request, 'employees')],
         ]);
-        // Asked before anything is saved: when the first of several requests for
-        // one address is undone, the others block each other in MySQL. Should it
-        // still happen, the blocked ones are tried again.
-        $this->free($data['employee_id'] ?? null);
-        try {
-            $user = DB::transaction(function () use ($data, $request) {
+        $user = $this->saveOnce($check, function (array $data) use ($request) {
+            // Asked before anything is saved: when the first of several requests for
+            // one address is undone, the others block each other in MySQL. Should it
+            // still happen, the blocked ones are tried again.
+            $this->free($data['employee_id'] ?? null);
+
+            return DB::transaction(function () use ($data, $request) {
                 $user = User::create([
                     'name' => $data['name'], 'email' => $data['email'], 'role' => $data['role'],
                     'password' => $data['password'] ?? Str::random(64), 'tenant_id' => $request->user()->tenant_id,
@@ -75,12 +75,7 @@ class AccountController extends Controller
 
                 return $user;
             }, attempts: 5);
-        } catch (UniqueConstraintViolationException $e) {
-            // Another request took the address after the check above. Asked
-            // again, the rule gives its usual answer.
-            $request->validate(['email' => 'unique:users']);
-            throw $e;
-        }
+        });
 
         return AccountResource::make($user)->response()->setStatusCode(201);
     }
