@@ -4,13 +4,15 @@ namespace App\Http\Controllers;
 
 use App\Http\Resources\LeaveResource;
 use App\Models\Leave;
+use App\Models\LogEntry;
 use App\Services\Metrics;
 use App\Services\MlService;
-use Carbon\CarbonPeriod;
+use App\Services\WorkingDays;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 
 class LeaveController extends Controller
@@ -42,7 +44,7 @@ class LeaveController extends Controller
             'end_date' => ['required', 'date_format:Y-m-d', 'after_or_equal:start_date', 'before:+2 years'],
             'reason' => ['required', 'string', 'max:1000'],
         ]);
-        $days = CarbonPeriod::create($data['start_date'], $data['end_date'])->filter(fn (\DateTimeInterface $d) => Carbon::instance($d)->isWeekday())->count();
+        $days = WorkingDays::count($employee->tenant_id, Carbon::parse($data['start_date']), Carbon::parse($data['end_date']));
         abort_if($days === 0, 422, 'This period has no working day.');
         $overlap = $employee->leaves()->where('status', '!=', 'rejected')
             ->where('start_date', '<=', $data['end_date'])->where('end_date', '>=', $data['start_date'])->exists();
@@ -65,10 +67,16 @@ class LeaveController extends Controller
     {
         Gate::authorize('decide-leave', $leave);
         // The condition is part of the update, so two decisions at the same time cannot both win.
-        $changed = Leave::whereKey($leave->id)->where('status', 'pending')->update(['status' => $status, 'decided_by' => $request->user()->id]);
-        abort_if($changed === 0, 409, 'Somebody has decided about this request already.');
+        DB::transaction(function () use ($request, $leave, $status) {
+            $changed = Leave::whereKey($leave->id)->where('status', 'pending')->update(['status' => $status, 'decided_by' => $request->user()->id]);
+            abort_if($changed === 0, 409, 'Somebody has decided about this request already.');
+            $leave->refresh();
+            LogEntry::add($request->user(), "leave.$status", $leave->employee, [
+                'type' => $leave->type, 'start_date' => $leave->start_date->toDateString(), 'end_date' => $leave->end_date->toDateString(), 'days' => $leave->days,
+            ]);
+        });
 
-        return LeaveResource::make($leave->refresh());
+        return LeaveResource::make($leave);
     }
 
     /**

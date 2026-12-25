@@ -7,11 +7,20 @@ use App\Models\Leave;
 use App\Models\User;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\ServiceProvider;
+use Illuminate\Validation\Rules\Password;
+use Laravel\Sanctum\PersonalAccessToken;
+use Laravel\Sanctum\Sanctum;
 
 class AppServiceProvider extends ServiceProvider
 {
     public function boot(): void
     {
+        Password::defaults(fn () => Password::min(12));
+
+        // Whoever is switched off or leaves loses all tokens. This also stops
+        // one that was made in the same moment.
+        Sanctum::authenticateAccessTokensUsing(fn (PersonalAccessToken $token, bool $valid) => $valid && $token->tokenable?->mayLogIn());
+
         Gate::define('manage-company', fn (User $user) => $user->isAdmin());
 
         Gate::define('view-employee', fn (User $user, Employee $employee) => Employee::visibleTo($user)->whereKey($employee->id)->exists());

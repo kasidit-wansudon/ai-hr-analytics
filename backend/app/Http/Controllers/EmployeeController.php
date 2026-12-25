@@ -4,11 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Http\Resources\EmployeeResource;
 use App\Models\Employee;
+use App\Models\LogEntry;
+use App\Services\Admins;
 use App\Services\TurnoverRisk;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Validation\Rule;
 
@@ -46,7 +49,13 @@ class EmployeeController extends Controller
     public function store(Request $request): JsonResponse
     {
         Gate::authorize('manage-company');
-        $employee = Employee::create($this->validated($request));
+        $data = $this->validated($request);
+        $employee = DB::transaction(function () use ($data, $request) {
+            $employee = Employee::create($data);
+            LogEntry::add($request->user(), 'salary.set', $employee, ['from' => null, 'to' => $employee->salary]);
+
+            return $employee;
+        });
 
         return EmployeeResource::make($employee->refresh())->response()->setStatusCode(201);
     }
@@ -66,15 +75,31 @@ class EmployeeController extends Controller
     public function update(Request $request, Employee $employee): EmployeeResource
     {
         Gate::authorize('manage-company');
-        $employee->update($this->validated($request, $employee));
+        $data = $this->validated($request, $employee);
+        // Whoever leaves cannot sign in any more, and that may be the last admin.
+        $employee = Admins::keepOne($request->user()->tenant_id, function () use ($data, $request, $employee) {
+            $employee = Employee::lockForUpdate()->findOrFail($employee->id);
+            $before = $employee->only('salary', 'status');
+            $employee->update($data);
+            foreach (['salary' => 'salary.set', 'status' => 'employee.status'] as $field => $action) {
+                if ($before[$field] !== $employee->$field) {
+                    LogEntry::add($request->user(), $action, $employee, ['from' => $before[$field], 'to' => $employee->$field]);
+                }
+            }
+
+            return $employee;
+        });
 
         return EmployeeResource::make($employee->refresh());
     }
 
-    public function destroy(Employee $employee): Response
+    public function destroy(Request $request, Employee $employee): Response
     {
         Gate::authorize('manage-company');
-        $employee->delete();
+        Admins::keepOne($request->user()->tenant_id, function () use ($request, $employee) {
+            $employee->delete();
+            LogEntry::add($request->user(), 'employee.deleted', $employee);
+        });
 
         return response()->noContent();
     }

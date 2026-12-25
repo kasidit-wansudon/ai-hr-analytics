@@ -1,16 +1,21 @@
 <?php
 
+use App\Http\Controllers\AccountController;
 use App\Http\Controllers\AttendanceController;
 use App\Http\Controllers\AuthController;
 use App\Http\Controllers\ChatController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\DepartmentController;
 use App\Http\Controllers\EmployeeController;
+use App\Http\Controllers\HolidayController;
 use App\Http\Controllers\LeaveController;
+use App\Http\Controllers\LogController;
+use App\Http\Controllers\PasswordController;
 use App\Http\Controllers\ReportController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttle:10,1');
+Route::post('auth/reset-password', [PasswordController::class, 'reset'])->middleware('throttle:10,1,reset');
 
 // Who may see what is decided by Employee::visibleTo and the gates in
 // AppServiceProvider. Records of other companies do not exist for a user, see
@@ -18,6 +23,7 @@ Route::post('auth/login', [AuthController::class, 'login'])->middleware('throttl
 Route::middleware('auth:sanctum')->group(function () {
     Route::post('auth/logout', [AuthController::class, 'logout']);
     Route::get('auth/me', [AuthController::class, 'me']);
+    Route::put('auth/password', [PasswordController::class, 'change'])->middleware('throttle:10,1,password');
 
     Route::get('dashboard', DashboardController::class);
 
@@ -36,8 +42,18 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::post('leaves/{leave}/approve', [LeaveController::class, 'approve']);
     Route::post('leaves/{leave}/reject', [LeaveController::class, 'reject']);
 
+    Route::get('holidays', [HolidayController::class, 'index']);
+
     Route::middleware('can:manage-company')->group(function () {
-        Route::post('users', [AuthController::class, 'createUser']);
+        Route::get('users', [AccountController::class, 'index']);
+        Route::post('users', [AccountController::class, 'store']);
+        Route::get('users/employees-without-account', [AccountController::class, 'employeesWithoutAccount']);
+        Route::get('users/{user}', [AccountController::class, 'show']);
+        Route::patch('users/{user}', [AccountController::class, 'update']);
+        Route::post('users/{user}/reset-code', [PasswordController::class, 'makeCode']);
+        Route::get('log', LogController::class);
+        Route::post('holidays', [HolidayController::class, 'store']);
+        Route::delete('holidays/{holiday}', [HolidayController::class, 'destroy']);
         Route::post('departments', [DepartmentController::class, 'store']);
         Route::put('departments/{department}', [DepartmentController::class, 'update']);
         Route::delete('departments/{department}', [DepartmentController::class, 'destroy']);
