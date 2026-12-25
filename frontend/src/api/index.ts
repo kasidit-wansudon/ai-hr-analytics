@@ -2,6 +2,7 @@ import type {
   Account, Attendance, AttendanceStats, ChatEntry, Dashboard, Department, Employee, EmployeeSummary, FreeEmployee, Holiday,
   Leave, LeaveForecast, LeaveType, LogEntry, Page, Report, ReportType, ResetCode, Risk, Role, User,
 } from '@/types'
+import { changes } from '@/format'
 import { client } from './client'
 
 type Params = Record<string, string | number | undefined>
@@ -57,7 +58,9 @@ export const api = {
   employees: (params: Params) => get<Page<Employee>>('/employees', params),
   employee: (id: number) => get<{ data: Employee; summary: EmployeeSummary }>(`/employees/${id}`),
   createEmployee: (form: EmployeeForm) => data<Employee>(client.post('/employees', form)),
-  updateEmployee: (id: number, form: EmployeeForm) => data<Employee>(client.put(`/employees/${id}`, form)),
+  // Only what was changed in the form: somebody else may have changed the rest since it was opened.
+  updateEmployee: (id: number, before: EmployeeForm, form: EmployeeForm) =>
+    data<Employee>(client.put(`/employees/${id}`, changes(before, form))),
   risk: (id: number) => data<Risk>(client.get(`/employees/${id}/risk`)),
 
   attendance: (params: Params) => get<Page<Attendance>>('/attendance', params),

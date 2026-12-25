@@ -50,7 +50,7 @@ class EmployeeController extends Controller
     {
         Gate::authorize('manage-company');
         $employee = $this->saveOnce(fn () => $this->validated($request), fn (array $data) => DB::transaction(function () use ($data, $request) {
-            $employee = Employee::create($data);
+            $employee = Employee::create($this->lastDay($data));
             LogEntry::add($request->user(), 'salary.set', $employee, ['from' => null, 'to' => $employee->salary]);
 
             return $employee;
@@ -78,7 +78,7 @@ class EmployeeController extends Controller
         $employee = $this->saveOnce(fn () => $this->validated($request, $employee), fn (array $data) => Admins::keepOne($request->user()->tenant_id, function () use ($data, $request, $employee) {
             $employee = Employee::lockForUpdate()->findOrFail($employee->id);
             $before = $employee->only('salary', 'status');
-            $employee->update($data);
+            $employee->update($this->lastDay($data, $employee));
             foreach (['salary' => 'salary.set', 'status' => 'employee.status'] as $field => $action) {
                 if ($before[$field] !== $employee->$field) {
                     LogEntry::add($request->user(), $action, $employee, ['from' => $before[$field], 'to' => $employee->$field]);
@@ -115,7 +115,7 @@ class EmployeeController extends Controller
         $unique = fn (string $column) => Rule::unique('employees', $column)->where('tenant_id', $request->user()->tenant_id)->ignore($employee);
         $department = $request->input('department_id', $employee?->department_id);
 
-        $data = $request->validate([
+        return $request->validate([
             'department_id' => [$needed, 'integer', $this->ours($request, 'departments')],
             // A new department needs a position of that department.
             'position_id' => [$request->has('department_id') ? 'required' : $needed, 'integer', $this->ours($request, 'positions')->where('department_id', $department)],
@@ -129,8 +129,14 @@ class EmployeeController extends Controller
             'status' => ['sometimes', 'in:active,resigned,terminated'],
             'resign_date' => ['nullable', 'date_format:Y-m-d', 'after_or_equal:'.$request->input('hire_date', $employee?->hire_date->toDateString() ?? 'today')],
         ]);
-        // The last day belongs to everybody who left and to nobody else; the
-        // number of leavers in a period is counted with it.
+    }
+
+    /**
+     * The last day belongs to everybody who left and to nobody else; the
+     * number of leavers in a period is counted with it.
+     */
+    private function lastDay(array $data, ?Employee $employee = null): array
+    {
         $status = $data['status'] ?? $employee?->status ?? 'active';
         $data['resign_date'] = $status === 'active' ? null : ($data['resign_date'] ?? $employee?->resign_date ?? now()->toDateString());
 

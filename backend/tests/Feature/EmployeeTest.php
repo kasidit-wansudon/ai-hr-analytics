@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Department;
 use App\Models\Employee;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -56,6 +57,18 @@ class EmployeeTest extends TestCase
         $this->putJson("/api/employees/$id", ['resign_date' => '2025-03-31'])->assertJsonPath('data.resign_date', '2025-03-31');
         $this->putJson("/api/employees/$id", ['resign_date' => '2020-01-01'])->assertUnprocessable(); // before the first day
         $this->putJson("/api/employees/$id", ['status' => 'active'])->assertJsonPath('data.resign_date', null);
+    }
+
+    public function test_the_last_day_stays_when_somebody_leaves_during_another_change(): void
+    {
+        $employee = $this->employee();
+        DB::listen(function ($query) use ($employee) { // after the check, before the change is saved
+            if (str_contains($query->sql, 'count(*)') && in_array('NEW1', $query->bindings, true)) {
+                DB::table('employees')->where('id', $employee->id)->update(['status' => 'resigned', 'resign_date' => '2025-03-31']);
+            }
+        });
+        $this->as($this->user())->putJson("/api/employees/{$employee->id}", ['employee_code' => 'NEW1'])->assertOk()
+            ->assertJsonPath('data.status', 'resigned')->assertJsonPath('data.resign_date', '2025-03-31');
     }
 
     public function test_who_sees_whom(): void

@@ -14,6 +14,7 @@ const form = ref<EmployeeForm>({
   first_name: '', last_name: '', email: '', phone: '', employee_code: '', department_id: '', position_id: '',
   hire_date: day(new Date()), salary: '', status: 'active',
 })
+let before = { ...form.value }
 const ready = ref(false)
 const saving = ref(false)
 const error = ref('')
@@ -28,6 +29,7 @@ onMounted(async () => {
         first_name: e.first_name, last_name: e.last_name, email: e.email, phone: e.phone ?? '', employee_code: e.employee_code,
         department_id: e.department.id, position_id: e.position.id, hire_date: e.hire_date, salary: e.salary ?? '', status: e.status,
       }
+      before = { ...form.value }
     }
     ready.value = true
   } catch (e) {
@@ -39,7 +41,7 @@ async function save() {
   saving.value = true
   error.value = ''
   try {
-    const employee = props.id ? await api.updateEmployee(props.id, form.value) : await api.createEmployee(form.value)
+    const employee = props.id ? await api.updateEmployee(props.id, before, form.value) : await api.createEmployee(form.value)
     await router.push(`/employees/${employee.id}`)
   } catch (e) {
     error.value = messageOf(e)

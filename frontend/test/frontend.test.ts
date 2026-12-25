@@ -1,5 +1,6 @@
 import { AxiosError, type AxiosResponse } from 'axios'
 import { afterEach, expect, test, vi } from 'vitest'
+import { api, type EmployeeForm } from '@/api'
 import { client, messageOf, session, token } from '@/api/client'
 import { useLoad } from '@/api/useLoad'
 import * as format from '@/format'
@@ -107,4 +108,19 @@ test('a form sends only what was changed in it', () => {
   const before = { name: 'Jane', email: 'old@example.com', role: 'employee', employee_id: 3 as number | null }
   expect(format.changes(before, { ...before, role: 'manager', employee_id: null })).toEqual({ role: 'manager', employee_id: null })
   expect(format.changes(before, { ...before })).toEqual({})
+})
+
+test('an employee form that was open for long does not undo what others changed', async () => {
+  const loaded: EmployeeForm = {
+    first_name: 'Jane', last_name: 'Doe', email: 'jane@example.com', phone: '', employee_code: 'E1', department_id: 1, position_id: 2,
+    hire_date: '2024-01-15', salary: 72000, status: 'active',
+  }
+  const sent: unknown[] = []
+  client.defaults.adapter = async (config) => {
+    sent.push(JSON.parse(config.data))
+    return { data: { data: {} }, status: 200, statusText: '', headers: {}, config }
+  }
+  await api.updateEmployee(3, loaded, { ...loaded, phone: '555' })
+  await api.updateEmployee(3, loaded, { ...loaded, department_id: 5, position_id: 9 })
+  expect(sent).toEqual([{ phone: '555' }, { department_id: 5, position_id: 9 }])
 })
