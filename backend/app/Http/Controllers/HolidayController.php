@@ -7,7 +7,6 @@ use App\Models\LogEntry;
 use App\Services\WorkingDays;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 
 class HolidayController extends Controller
@@ -29,18 +28,18 @@ class HolidayController extends Controller
             'date' => ['required', 'date_format:Y-m-d', 'after_or_equal:2000-01-01', 'before:2101-01-01', Rule::unique('holidays')->where('tenant_id', $request->user()->tenant_id)],
             'name' => ['required', 'string', 'max:100'],
         ], ['date.unique' => 'There is a holiday on this day already.']);
-        [$holiday, $recounted] = $this->saveOnce($check, fn (array $data) => DB::transaction(function () use ($data, $request) {
+        [$holiday, $recounted] = $this->saveOnce($check, fn (array $data) => WorkingDays::inTurn($request->user()->tenant_id, function () use ($data, $request) {
             $holiday = Holiday::create($data);
 
             return [$holiday, $this->recount($request, $holiday, 'holiday.added')];
-        }, attempts: 5));
+        }));
 
         return response()->json(['data' => $this->show($holiday), 'recounted' => $recounted], 201);
     }
 
     public function destroy(Request $request, Holiday $holiday): JsonResponse
     {
-        $recounted = DB::transaction(function () use ($request, $holiday) {
+        $recounted = WorkingDays::inTurn($holiday->tenant_id, function () use ($request, $holiday) {
             $holiday->delete();
 
             return $this->recount($request, $holiday, 'holiday.removed');

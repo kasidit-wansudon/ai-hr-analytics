@@ -12,6 +12,7 @@ use Illuminate\Contracts\Http\Kernel;
 use Illuminate\Database\Events\QueryExecuted;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Concurrency;
 use Illuminate\Support\Facades\DB;
@@ -43,12 +44,13 @@ class SameMomentTest extends TestCase
     }
 
     /**
-     * Sends requests at once that all want the same value.
+     * Sends requests at once. All of them ask the database about one of the values.
      *
+     * @param  string|list<string>  $value
      * @param  list<array{string, string, array}>  $requests  method, address and data
      * @return array<int, array{status: int, body: array}> the refused requests last
      */
-    private function askTogether(string $value, array $requests): array
+    private function askTogether(string|array $value, array $requests): array
     {
         $token = $this->user()->createToken('web', expiresAt: now()->addDay())->plainTextToken;
         // One closure in a line: the package that sends them to the processes cannot tell more apart.
@@ -69,8 +71,10 @@ class SameMomentTest extends TestCase
     /**
      * Runs every task in a process of its own. Nobody saves before everybody
      * has seen that the value is free.
+     *
+     * @param  string|list<string>  $value
      */
-    private function together(string $value, array $tasks): array
+    private function together(string|array $value, array $tasks): array
     {
         $meeting = storage_path('framework/testing/'.uniqid('same-moment-'));
         File::ensureDirectoryExists($meeting);
@@ -78,11 +82,12 @@ class SameMomentTest extends TestCase
         foreach ($tasks as $n => $task) {
             $tasks[$n] = static function () use ($task, $meeting, $all, $value, $n) {
                 DB::listen(function (QueryExecuted $query) use ($meeting, $all, $value, $n) {
-                    if (str_contains($query->sql, 'count(*)') && in_array($value, $query->bindings, true) && ! file_exists("$meeting/$n")) {
+                    if (str_contains($query->sql, 'count(*)') && array_intersect((array) $value, $query->bindings) && ! file_exists("$meeting/$n")) {
                         touch("$meeting/$n");
                         for ($i = 0; $i < 1000 && count(glob("$meeting/*")) < $all; $i++) {
                             usleep(10_000);
                         }
+                        time_sleep_until(ceil(10 * microtime(true)) / 10); // all go on at the same tenth of a second
                     }
                 });
 
@@ -97,6 +102,12 @@ class SameMomentTest extends TestCase
         }
 
         return $answers;
+    }
+
+    /** The other processes have the real clock, and leave cannot begin in the past. */
+    private function monday(int $week, int $days = 0): string
+    {
+        return Carbon::parse('next monday')->addWeeks($week)->addDays($days)->toDateString();
     }
 
     /** Six requests for a new account with the same address. */
@@ -152,6 +163,34 @@ class SameMomentTest extends TestCase
         $answers = $this->askTogether('2026-03-11', array_map(fn (int $n) => ['POST', '/api/holidays', ['date' => '2026-03-11', 'name' => "Day $n"]], range(1, 6)));
         $this->assertOneWins(201, 'date', 'There is a holiday on this day already.', $answers);
         $this->assertSame([1, 1, 4], [Holiday::count(), LogEntry::count(), Leave::sole()->days]);
+    }
+
+    public function test_the_same_leave_asked_for_twice(): void
+    {
+        $id = (string) $this->employee()->id;
+        foreach ([1, 2, 3] as $week) {
+            $data = ['employee_id' => $id, 'type' => 'annual', 'start_date' => $this->monday($week), 'end_date' => $this->monday($week, 4), 'reason' => 'x'];
+            $answers = $this->askTogether($id, array_fill(0, 6, ['POST', '/api/leaves', $data]));
+            $this->assertSame([201, 422, 422, 422, 422, 422], array_column($answers, 'status'), json_encode($answers));
+            $this->assertSame('There is a request for a part of this period already.', $answers[5]['body']['message']);
+            $this->assertSame($week, Leave::count());
+        }
+    }
+
+    public function test_leave_and_a_holiday_inside_of_it(): void
+    {
+        foreach ([1, 2, 3] as $week) {
+            $holiday = $this->monday($week, 2);
+            $requests = [['POST', '/api/holidays', ['date' => $holiday, 'name' => 'Founding day']]];
+            $ids = [];
+            foreach (range(1, 5) as $n) {
+                $ids[] = $id = (string) $this->employee()->id;
+                $requests[] = ['POST', '/api/leaves', ['employee_id' => $id, 'type' => 'annual', 'start_date' => $this->monday($week), 'end_date' => $this->monday($week, 4), 'reason' => 'x']];
+            }
+            $answers = $this->askTogether([$holiday, ...$ids], $requests);
+            $this->assertSame(array_fill(0, 6, 201), array_column($answers, 'status'), json_encode($answers));
+            $this->assertSame([4, 4, 4, 4, 4], Leave::where('start_date', $this->monday($week))->pluck('days')->all());
+        }
     }
 
     public function test_one_code_for_new_and_changed_departments(): void

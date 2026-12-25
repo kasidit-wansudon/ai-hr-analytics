@@ -4,15 +4,37 @@ namespace App\Services;
 
 use App\Models\Holiday;
 use App\Models\Leave;
+use App\Models\User;
 use Carbon\CarbonPeriod;
+use Closure;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Counts the days from Monday to Friday that are no holiday of the company.
  */
 class WorkingDays
 {
+    /**
+     * Runs a change of leave requests or holidays. Those of one company wait
+     * here for each other, so that every request is counted with the holidays
+     * there are, and nobody asks for the same day twice at the same moment.
+     *
+     * @template T
+     *
+     * @param  Closure(): T  $change
+     * @return T
+     */
+    public static function inTurn(int $tenantId, Closure $change): mixed
+    {
+        return DB::transaction(function () use ($tenantId, $change) {
+            User::where('tenant_id', $tenantId)->orderBy('id')->lockForUpdate()->value('id');
+
+            return $change();
+        }, attempts: 5);
+    }
+
     public static function count(int $tenantId, Carbon $from, Carbon $to): int
     {
         $holidays = Holiday::where('tenant_id', $tenantId)
