@@ -7,6 +7,7 @@ use App\Models\Employee;
 use App\Models\LogEntry;
 use App\Services\Admins;
 use App\Services\TurnoverRisk;
+use App\Services\WorkingDays;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
@@ -64,10 +65,12 @@ class EmployeeController extends Controller
         Gate::authorize('view-employee', $employee);
         $days = fn (string $status) => $employee->attendances()->where('date', '>=', now()->subDays(90)->toDateString())->where('status', $status)->count();
 
+        [$from, $to] = [now()->startOfYear(), now()->endOfYear()];
+
         return EmployeeResource::make($employee)->additional(['summary' => [
             'attendance_90_days' => ['present' => $days('present'), 'late' => $days('late'), 'absent' => $days('absent')],
-            'leave_this_year' => $employee->leaves()->where('status', 'approved')->where('start_date', '>=', now()->startOfYear()->toDateString())
-                ->selectRaw('type, sum(days) as total')->groupBy('type')->pluck('total', 'type')->map(fn ($v) => (int) $v),
+            'leave_this_year' => $employee->leaves()->where('status', 'approved')->touching($from->toDateString(), $to->toDateString())->get()
+                ->groupBy('type')->map->sum(WorkingDays::inside($employee->tenant_id, $from, $to)),
         ]]);
     }
 

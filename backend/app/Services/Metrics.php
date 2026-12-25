@@ -8,6 +8,7 @@ use App\Models\Leave;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 
 /**
  * Counts everything that the dashboard, the reports and the chat show, so the
@@ -77,17 +78,25 @@ class Metrics
      */
     public function leaveByType(Carbon $from, Carbon $to): array
     {
+        return $this->leaveDays($from, $to, 'leaves.type');
+    }
+
+    /** @return array<string, int> label => approved days inside the period */
+    private function leaveDays(Carbon $from, Carbon $to, string $label): array
+    {
         return $this->records(Leave::query())
-            ->where('leaves.status', 'approved')
-            ->whereBetween('leaves.start_date', [$from->toDateString(), $to->toDateString()])
-            ->selectRaw('leaves.type as label, sum(leaves.days) as value')
-            ->groupBy('leaves.type')->orderBy('leaves.type')->toBase()->pluck('value', 'label')
-            ->map(fn ($v) => (int) $v)->all();
+            ->where('leaves.status', 'approved')->touching($from->toDateString(), $to->toDateString())
+            ->selectRaw("$label as label, leaves.start_date, leaves.end_date, leaves.days")->get()
+            ->groupBy('label')->map(fn (Collection $leaves) => $leaves->sum(WorkingDays::inside($this->tenantId, $from, $to)))
+            ->filter()->sortKeys()->all();
     }
 
     /** @return array<string, int|float|null> */
     private function grouped(string $metric, Carbon $from, Carbon $to, string $label): array
     {
+        if ($metric === 'leave_days') {
+            return $this->leaveDays($from, $to, $label);
+        }
         $period = [$from->toDateString(), $to->toDateString()];
         $count = fn (Builder $q, string $what = 'count(*)') => $q->selectRaw("$label as label, $what as value");
         $query = match ($metric) {
@@ -96,7 +105,6 @@ class Metrics
             'late_days' => $count($this->attendance($from, $to)->where('attendances.status', 'late')),
             'absent_days' => $count($this->attendance($from, $to)->where('attendances.status', 'absent')),
             'attendance_rate' => $count($this->attendance($from, $to), "100.0 * sum(case when attendances.status = 'absent' then 0 else 1 end) / count(*)"),
-            'leave_days' => $count($this->records(Leave::query())->where('leaves.status', 'approved')->whereBetween('leaves.start_date', $period), 'sum(leaves.days)'),
             'pending_leaves' => $count($this->records(Leave::query())->where('leaves.status', 'pending')),
         };
 

@@ -47,7 +47,7 @@ class LeaveController extends Controller
             $days = WorkingDays::count($employee->tenant_id, Carbon::parse($data['start_date']), Carbon::parse($data['end_date']));
             abort_if($days === 0, 422, 'This period has no working day.');
             $overlap = $employee->leaves()->where('status', '!=', 'rejected')
-                ->where('start_date', '<=', $data['end_date'])->where('end_date', '>=', $data['start_date'])->exists();
+                ->touching($data['start_date'], $data['end_date'])->exists();
             abort_if($overlap, 422, 'There is a request for a part of this period already.');
 
             return $employee->leaves()->create($data + ['days' => $days]);

@@ -9,6 +9,7 @@ use Carbon\CarbonPeriod;
 use Closure;
 use DateTimeInterface;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 
 /**
@@ -37,14 +38,43 @@ class WorkingDays
 
     public static function count(int $tenantId, Carbon $from, Carbon $to): int
     {
-        $holidays = Holiday::where('tenant_id', $tenantId)
+        return self::without(self::holidays($tenantId, $from, $to), $from, $to);
+    }
+
+    /** @return Collection<string, int> with the days as keys */
+    private static function holidays(int $tenantId, Carbon $from, Carbon $to): Collection
+    {
+        return Holiday::where('tenant_id', $tenantId)
             ->whereBetween('date', [$from->toDateString(), $to->toDateString()])->get()
             ->map(fn (Holiday $h) => $h->date->toDateString())->flip();
+    }
 
+    private static function without(Collection $holidays, Carbon $from, Carbon $to): int
+    {
         // In UTC: where the clock changes at midnight, a day has no 00:00 and the last day would be missed.
         return CarbonPeriod::create($from->toDateString().' UTC', $to->toDateString().' UTC')
             ->filter(fn (DateTimeInterface $d) => Carbon::instance($d)->isWeekday() && ! $holidays->has($d->format('Y-m-d')))
             ->count();
+    }
+
+    /**
+     * Tells how many days of a leave request are inside a period, so that
+     * leave over the end of a month is divided between the months.
+     *
+     * @return Closure(Leave): int
+     */
+    public static function inside(int $tenantId, Carbon $from, Carbon $to): Closure
+    {
+        $holidays = null;
+
+        return function (Leave $leave) use ($tenantId, $from, $to, &$holidays): int {
+            if ($leave->start_date >= $from && $leave->end_date <= $to) {
+                return $leave->days;
+            }
+            $holidays ??= self::holidays($tenantId, $from, $to);
+
+            return self::without($holidays, $leave->start_date->max($from), $leave->end_date->min($to));
+        };
     }
 
     /**
@@ -54,7 +84,7 @@ class WorkingDays
     public static function recount(int $tenantId, Carbon $day): int
     {
         return Leave::where('tenant_id', $tenantId)->where('status', '!=', 'rejected')
-            ->where('start_date', '<=', $day->toDateString())->where('end_date', '>=', $day->toDateString())
+            ->touching($day->toDateString(), $day->toDateString())
             ->lockForUpdate()->get()
             ->each(fn (Leave $leave) => $leave->update(['days' => self::count($tenantId, $leave->start_date, $leave->end_date)]))
             ->filter(fn (Leave $leave) => $leave->wasChanged('days'))

@@ -24,21 +24,22 @@ class TurnoverRisk
         if ($ids === []) {
             return collect();
         }
-        $since = now()->subDays(self::DAYS)->toDateString();
-        $employees = Employee::with('department')
+        $today = today();
+        $since = $today->copy()->subDays(self::DAYS);
+        $leaveDays = WorkingDays::inside($viewer->tenant_id, $since, $today);
+        $employees = Employee::with(['department', 'leaves' => fn ($q) => $q->where('status', 'approved')->touching($since->toDateString(), $today->toDateString())])
             ->whereKey($ids)
             ->withCount([
-                'attendances as days' => fn ($q) => $q->where('date', '>=', $since),
-                'attendances as absences' => fn ($q) => $q->where('date', '>=', $since)->where('status', 'absent'),
+                'attendances as days' => fn ($q) => $q->where('date', '>=', $since->toDateString()),
+                'attendances as absences' => fn ($q) => $q->where('date', '>=', $since->toDateString())->where('status', 'absent'),
             ])
-            ->withSum(['leaves as leave_days' => fn ($q) => $q->where('status', 'approved')->whereBetween('start_date', [$since, now()->toDateString()])], 'days')
             ->orderBy('id')
             ->get();
         $scores = $this->ml->turnover($employees->map(fn (Employee $e) => ($viewer->isAdmin() ? ['salary' => max(1, $e->salary)] : []) + [
             'tenure_months' => max(0, (int) $e->hire_date->diffInMonths(now())),
             'absence_rate' => $e->days > 0 ? round($e->absences / $e->days, 4) : 0,
             'department' => $e->department->name,
-            'recent_leave_days' => (int) $e->leave_days,
+            'recent_leave_days' => $e->leaves->sum($leaveDays),
         ])->all());
 
         return $employees->pluck('id')->combine($scores);

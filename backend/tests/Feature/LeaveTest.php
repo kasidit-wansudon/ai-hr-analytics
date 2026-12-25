@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Employee;
+use App\Models\Holiday;
 use App\Models\Leave;
+use App\Services\Metrics;
 use App\Services\WorkingDays;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -91,6 +93,37 @@ class LeaveTest extends TestCase
         $this->assertSame([$own->id], $this->as($worker)->getJson('/api/leaves')->json('data.*.id'));
         $this->assertSame([$own->id, $other->id], $this->as($this->user())->getJson('/api/leaves')->json('data.*.id')); // open ones first
         $this->assertSame([$other->id], $this->getJson('/api/leaves?status=approved')->json('data.*.id'));
+    }
+
+    public function test_leave_is_divided_between_months_and_years(): void
+    {
+        $this->travelTo('2026-12-25 12:00');
+        $employee = $this->employee();
+        $this->leave($employee, ['type' => 'sick', 'start_date' => '2026-11-26', 'end_date' => '2026-12-18', 'days' => 16, 'status' => 'approved']);
+        $this->leave($employee, ['start_date' => '2026-12-30', 'end_date' => '2027-01-05', 'days' => 5, 'status' => 'approved']);
+        $this->leave($employee, ['start_date' => '2027-03-01', 'end_date' => '2027-03-12', 'days' => 10, 'status' => 'approved']);
+        $this->leave($employee, ['start_date' => '2026-11-27', 'end_date' => '2026-12-02', 'days' => 4]); // open
+        Holiday::create(['date' => '2026-12-08', 'name' => 'Founding day', 'tenant_id' => 1]);
+        Holiday::create(['date' => '2026-12-09', 'name' => 'Of another company', 'tenant_id' => 2]);
+        $metrics = new Metrics(1);
+        $days = fn (string $from, string $to) => $metrics->value('leave_days', Carbon::parse($from), Carbon::parse($to));
+        $this->assertSame(3, $days('2026-11-01', '2026-11-30'));
+        $this->assertSame(13 + 2, $days('2026-12-01', '2026-12-31'));
+        $this->assertSame(3, $days('2027-01-01', '2027-01-31'));
+        $this->assertSame(16 + 2, $days('2026-01-01', '2026-12-31'));
+        $this->assertSame(5, $days('2026-12-14', '2026-12-20')); // inside of the leave
+        $this->assertSame(0, $days('2026-12-19', '2026-12-20'));
+        $december = [Carbon::parse('2026-12-01'), Carbon::parse('2026-12-31')];
+        $this->assertSame(['annual' => 2, 'sick' => 13], $metrics->leaveByType(...$december));
+        $this->assertSame(['Engineering' => 15], $metrics->byDepartment('leave_days', ...$december));
+
+        Http::fake(['*' => Http::response(['predictions' => [['risk_score' => 0.1, 'risk_level' => 'low', 'factors' => []]]])]);
+        $this->as($this->user())->getJson("/api/employees/{$employee->id}")->assertJsonPath('summary.leave_this_year', ['sick' => 16, 'annual' => 2]);
+        $this->travelTo('2027-02-20 12:00'); // the last 90 days begin on 2026-11-22, and in March nobody has been away yet
+        $this->getJson("/api/employees/{$employee->id}/risk")->assertOk();
+        $this->travelTo('2027-03-10 12:00'); // they begin on 2026-12-10
+        $this->getJson("/api/employees/{$employee->id}/risk")->assertOk();
+        $this->assertSame([16 + 5, 7 + 5 + 8], Http::recorded()->map(fn ($r) => $r[0]['employees'][0]['recent_leave_days'])->all());
     }
 
     public function test_forecast_uses_the_last_twelve_months(): void

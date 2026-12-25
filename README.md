@@ -56,7 +56,7 @@ were checked with `docker compose config`, but I have not built the images yet.
 | Roles | An admin sees the company, a manager the own department without salaries, an employee the own record. Nobody decides about the own leave. |
 | Companies | Several companies can share one installation. Every query is limited to the company of the user. |
 | Attendance | Check-in and check-out, late after 9:15 (`HR_LATE_AFTER`), shifts over midnight. |
-| Leave | Counts working days from Monday to Friday without the public holidays, refuses overlapping requests. |
+| Leave | Counts working days from Monday to Friday without the public holidays, refuses overlapping requests. Leave over the end of a month counts in each month with its days there. |
 | Public holidays | Entered by an admin for the own company; there is no list in the code. Adding or removing one counts the open and approved requests of that day again. |
 | Reports | PDF for a period. The scheduler writes one for the last month on the first day of each month. |
 | Accounts | Made by an admin, linked to an employee, switched off and on again. There is no open registration. See below. |
