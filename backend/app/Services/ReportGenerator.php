@@ -23,7 +23,7 @@ class ReportGenerator
             'to' => $to,
             'sections' => $this->sections($type, new Metrics($tenantId), $from, $to),
         ])->setPaper('a4');
-        Storage::disk('local')->put($path, $pdf->output());
+        throw_unless(Storage::disk('local')->put($path, $pdf->output()), 'The file of the report could not be saved.');
 
         return Report::create([
             'title' => $title, 'type' => $type, 'date_from' => $from, 'date_to' => $to,

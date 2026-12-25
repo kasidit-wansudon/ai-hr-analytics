@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Attendance;
 use App\Models\Employee;
+use App\Services\AnomalyDetector;
 use Illuminate\Support\Facades\Http;
 use Tests\TestCase;
 
@@ -131,6 +132,23 @@ class AttendanceTest extends TestCase
         $this->postJson('/api/holidays', ['date' => '2026-03-06', 'name' => 'Founding day'])->assertCreated();
         $this->artisan('attendance:record-absences')->expectsOutput('Company 1: 0 absences')->assertSuccessful();
         $this->assertSame(0, Attendance::where('status', 'absent')->count());
+    }
+
+    public function test_a_large_company_is_checked_in_groups_of_employees(): void
+    {
+        $department = $this->department();
+        foreach (range(1, 5) as $n) {
+            $employee = $this->employee($department);
+            $this->day($employee, now()->subDays(1)->toDateString());
+            $this->day($employee, now()->subDays(2)->toDateString(), more: ['is_anomaly' => true]);
+        }
+        $first = now()->subDay()->toDateString();
+        Http::fake(['*' => fn ($r) => Http::response(['results' => array_map(fn (array $day) => ['is_anomaly' => $day['date'] === $first, 'score' => 0], $r['records'])])]);
+        $this->app->when(AnomalyDetector::class)->needs('$atOnce')->give(4);
+        $this->as($this->user())->postJson('/api/attendance/detect-anomalies')->assertOk()->assertJsonPath('data.anomalies', 5);
+        $this->assertSame([$first], Attendance::where('is_anomaly', true)->get()->map(fn (Attendance $a) => $a->date->toDateString())->unique()->all());
+        $this->assertSame([2, 2, 1], Http::recorded()->map(fn ($pair) => count(array_unique(array_column($pair[0]['records'], 'employee_id'))))->all());
+        $this->assertSame([4, 4, 2], Http::recorded()->map(fn ($pair) => count($pair[0]['records']))->all());
     }
 
     public function test_detection_sets_and_removes_flags(): void

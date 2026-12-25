@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Services\Metrics;
 use App\Services\ReportGenerator;
 use Database\Seeders\DatabaseSeeder;
+use Illuminate\Filesystem\FilesystemAdapter;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Http;
@@ -18,6 +19,18 @@ class ReportAndChatTest extends TestCase
     private function interpretation(array $found): void
     {
         Http::fake(['*/chat/interpret' => Http::response($found + ['by_department' => false, 'date_from' => null, 'date_to' => null, 'method' => 'rules'])]);
+    }
+
+    private function fillTheDiskOfCompanyOne(): void
+    {
+        $disk = Storage::fake('local');
+        Storage::set('local', new class($disk->getDriver(), $disk->getAdapter(), $disk->getConfig()) extends FilesystemAdapter
+        {
+            public function put($path, $contents, $options = [])
+            {
+                return ! str_starts_with($path, 'reports/1/') && parent::put($path, $contents, $options);
+            }
+        });
     }
 
     public function test_report_is_a_pdf_for_the_own_company(): void
@@ -75,6 +88,32 @@ class ReportAndChatTest extends TestCase
         $sent = Http::recorded(fn ($r) => str_starts_with($r->url(), 'https://robot.example.com/send?access_token=t&timestamp='));
         $this->assertCount(2, $sent);
         $this->assertStringNotContainsString('First', $sent->first()[0]->body(), 'names do not belong in a chat group');
+    }
+
+    public function test_the_failure_of_one_company_does_not_stop_the_others(): void
+    {
+        $days = [];
+        foreach ([1, 2] as $tenant) {
+            $this->user('admin', $tenant);
+            $days[$tenant] = $this->employee($this->department(tenant: $tenant))->attendances()
+                ->create(['date' => now()->subDay(), 'check_in' => now()->subDay(), 'check_out' => now(), 'hours_worked' => 20, 'tenant_id' => $tenant]);
+        }
+        Http::fake(['*/analyze/anomalies' => fn ($r) => $r['records'][0]['employee_id'] === $days[1]->employee_id
+            ? Http::response([], 422) : Http::response(['results' => [['is_anomaly' => true, 'score' => -1]]])]);
+        $this->artisan('attendance:detect-anomalies')->expectsOutput('Company 1: The analysis service could not process this.')
+            ->expectsOutput('Company 2: 1 unusual days')->assertFailed();
+        $this->assertSame([false, true], [$days[1]->refresh()->is_anomaly, $days[2]->refresh()->is_anomaly]);
+
+        $this->fillTheDiskOfCompanyOne();
+        $this->artisan('reports:monthly')->assertFailed();
+        $this->assertSame([2], Report::pluck('tenant_id')->all());
+    }
+
+    public function test_a_report_without_a_file_is_not_made(): void
+    {
+        $this->fillTheDiskOfCompanyOne();
+        $this->as($this->user())->postJson('/api/reports', ['type' => 'department'])->assertServerError();
+        $this->assertSame(0, Report::count());
     }
 
     public function test_chat_counts_only_what_the_user_may_see(): void
