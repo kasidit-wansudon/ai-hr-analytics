@@ -74,8 +74,9 @@ class AttendanceController extends Controller
         $employee = $this->employeeFor($request);
         Gate::authorize('act-for', $employee);
         // Not only today: a shift can end after midnight.
-        $record = $employee->attendances()->whereNull('check_out')->where('check_in', '>=', now()->subDay())->latest('check_in')->first();
-        abort_if($record === null, 409, 'There is no open check-in.');
+        $record = $employee->attendances()->where('check_in', '>=', now()->subDay())->latest('check_in')->first();
+        // The latest check-in only: a second click must not end a forgotten shift of the day before.
+        abort_if($record === null || $record->check_out !== null, 409, 'There is no open check-in.');
         $record->update(['check_out' => now(), 'hours_worked' => round($record->check_in->diffInMinutes(now()) / 60, 2)]);
 
         return AttendanceResource::make($record);

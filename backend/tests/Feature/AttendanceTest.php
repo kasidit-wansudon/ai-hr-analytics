@@ -51,6 +51,33 @@ class AttendanceTest extends TestCase
         $this->postJson('/api/attendance/check-out')->assertConflict();
     }
 
+    public function test_a_second_check_out_does_not_end_the_shift_of_yesterday(): void
+    {
+        $user = $this->user('employee');
+        $yesterday = $this->employee(user: $user)->attendances()->create(['date' => '2026-03-02', 'check_in' => '2026-03-02 18:00', 'tenant_id' => 1]);
+        $this->travelTo('2026-03-03 09:00');
+        $this->as($user)->postJson('/api/attendance/check-in')->assertCreated();
+        $this->travelTo('2026-03-03 16:00');
+        $this->postJson('/api/attendance/check-out')->assertOk()->assertJsonPath('data.hours_worked', 7);
+        $this->postJson('/api/attendance/check-out')->assertConflict();
+        $this->assertNull($yesterday->refresh()->check_out);
+    }
+
+    public function test_the_time_after_which_somebody_is_late_can_be_written_without_a_zero(): void
+    {
+        $read = function (string $value) {
+            $_SERVER['HR_LATE_AFTER'] = $value;
+            try {
+                return (require config_path('hr.php'))['late_after'];
+            } finally {
+                unset($_SERVER['HR_LATE_AFTER']);
+            }
+        };
+        $this->assertSame(['09:15', '09:15', '14:00'], array_map($read, ['9:15', '', '14:00']));
+        $this->expectExceptionMessage('HR_LATE_AFTER must be a time such as 09:15, not "quarter past nine"');
+        $read('quarter past nine');
+    }
+
     public function test_nobody_checks_in_for_others(): void
     {
         $department = $this->department();
