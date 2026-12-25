@@ -160,6 +160,10 @@ them before its first employee, and only the API can add them: `POST
 for signing in, rules for deleting old records, the log included, and a web
 server with HTTPS in front of PHP instead of `artisan serve`.
 
+Check-ins are stored in local time. When the clock goes back, one hour comes
+twice. A check-in in the second one is taken for the first, and that shift gets
+one hour too much.
+
 ## License
 
 MIT, see [LICENSE](LICENSE). The font Sarabun in `backend/resources/fonts` has the
