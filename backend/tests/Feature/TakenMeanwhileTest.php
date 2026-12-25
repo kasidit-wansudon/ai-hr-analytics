@@ -65,6 +65,17 @@ class TakenMeanwhileTest extends TestCase
         $this->assertSame(0, LogEntry::count());
     }
 
+    public function test_other_address_for_an_account(): void
+    {
+        $user = $this->user('employee');
+        $this->as($this->user());
+        $this->meanwhile('users', 'email', ['name' => 'First', 'email' => 'new@example.com', 'password' => 'x', 'tenant_id' => 2]);
+        $this->patchJson("/api/users/{$user->id}", ['name' => 'Second', 'email' => 'new@example.com'])
+            ->assertUnprocessable()->assertJsonPath('errors.email', ['The email has already been taken.']);
+        $this->assertSame([$user->name, $user->email], [$user->refresh()->name, $user->email]);
+        $this->assertSame(0, LogEntry::count());
+    }
+
     public function test_new_company(): void
     {
         $this->meanwhile('users', 'email', ['name' => 'First', 'email' => 'new@example.com', 'password' => 'x', 'tenant_id' => 1]);

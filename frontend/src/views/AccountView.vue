@@ -16,7 +16,7 @@ const roles: Role[] = ['employee', 'manager', 'admin']
 
 const account = ref<Account | null>(null)
 const employees = ref<FreeEmployee[]>([])
-const form = ref({ role: 'employee' as Role, employee_id: null as number | null })
+const form = ref({ name: '', email: '', role: 'employee' as Role, employee_id: null as number | null })
 const reset = ref<ResetCode | null>(null)
 const note = ref({ text: '', bad: false })
 const busy = ref(false)
@@ -24,7 +24,7 @@ const link = computed(() => (reset.value ? resetLink(window.location.origin, res
 
 async function show(value: Account) {
   account.value = value
-  form.value = { role: value.role, employee_id: value.employee?.id ?? null }
+  form.value = { name: value.name, email: value.email, role: value.role, employee_id: value.employee?.id ?? null }
   employees.value = await api.employeesWithoutAccount()
 }
 
@@ -42,14 +42,16 @@ async function act(action: () => Promise<string>) {
 
 const save = () =>
   act(async () => {
-    const { role, employee_id } = form.value
-    const saved = await api.updateAccount(props.id, { role, employee_id })
+    const before = account.value?.email
+    const saved = await api.updateAccount(props.id, form.value)
     if (saved.is_self) {
-      await auth.reload() // the own menu and pages depend on both
+      await auth.reload() // the own menu and pages depend on it
       if (!auth.isAdmin) return (await router.push('/'), '')
     }
     await show(saved)
-    return 'Saved.'
+    if (saved.email === before) return 'Saved.'
+    if (saved.is_self) return `Saved. From now on you sign in with ${saved.email}.`
+    return `Saved. From now on ${saved.name} signs in with ${saved.email}, and the password stays the same. Tell ${saved.name} about it, because no e-mail is sent.`
   })
 
 const switchTo = (is_active: boolean) =>
@@ -93,6 +95,8 @@ onMounted(() => act(async () => (await show(await api.account(props.id)), '')))
       <p v-if="note.text" :role="note.bad ? 'alert' : 'status'" class="rounded-lg p-3 text-sm" :class="note.bad ? 'bg-red-50 text-red-700' : 'bg-green-50 text-green-800'">{{ note.text }}</p>
 
       <form class="card grid gap-4 sm:grid-cols-2" @submit.prevent="save">
+        <div class="field"><label for="name">Name</label><input id="name" v-model="form.name" class="input" required maxlength="255" autocomplete="off" /></div>
+        <div class="field"><label for="mail">Email, for signing in</label><input id="mail" v-model="form.email" type="email" class="input" required maxlength="255" autocomplete="off" /></div>
         <div class="field">
           <label for="role">Role</label>
           <select id="role" v-model="form.role" class="input"><option v-for="r in roles" :key="r" :value="r">{{ title(r) }}</option></select>

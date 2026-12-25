@@ -26,7 +26,8 @@ class LogTest extends TestCase
         $this->postJson('/api/auth/reset-password', ['code' => $code, 'password' => 'the second password'])->assertOk();
         $token = $this->postJson('/api/auth/login', ['email' => 'jane@example.com', 'password' => 'the second password'])->json('token');
         $this->withToken($token)->putJson('/api/auth/password', ['current_password' => 'the second password', 'password' => 'the third password'])->assertNoContent();
-        $this->as($admin)->patchJson("/api/users/$id", ['is_active' => false])->assertOk();
+        $this->as($admin)->patchJson("/api/users/$id", ['name' => 'Jane', 'email' => 'doe@example.com'])->assertOk();
+        $this->patchJson("/api/users/$id", ['is_active' => false])->assertOk();
         $this->patchJson("/api/users/$id", ['is_active' => true])->assertOk();
 
         $entries = array_reverse($this->entries());
@@ -37,6 +38,7 @@ class LogTest extends TestCase
             ['account.reset_link', $admin->name, []],
             ['account.password_reset', 'Jane', []],
             ['account.password_changed', 'Jane', []],
+            ['account.email', $admin->name, ['from' => 'jane@example.com', 'to' => 'doe@example.com']],
             ['account.switched_off', $admin->name, []],
             ['account.switched_on', $admin->name, []],
         ], array_map(fn ($e) => [$e['action'], $e['by'], $e['details']], $entries));

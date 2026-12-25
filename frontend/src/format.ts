@@ -34,6 +34,10 @@ export function describe({ action, details }: Pick<LogEntry, 'action' | 'details
   switch (action) {
     case 'account.created':
       return `Account created as ${d.role}`
+    case 'account.name':
+      return `Name changed from ${d.from} to ${d.to}`
+    case 'account.email':
+      return `Address for signing in changed from ${d.from} to ${d.to}`
     case 'account.role':
       return `Role changed from ${d.from} to ${d.to}`
     case 'account.employee':

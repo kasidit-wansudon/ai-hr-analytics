@@ -65,6 +65,8 @@ test('a slow old answer does not replace a new one', async () => {
 test('every entry of the log has a sentence', () => {
   const sentences: [string, Record<string, string | number | null> | [], string][] = [
     ['account.created', { role: 'manager' }, 'Account created as manager'],
+    ['account.name', { from: 'Jane Do', to: 'Jane Doe' }, 'Name changed from Jane Do to Jane Doe'],
+    ['account.email', { from: 'jane@example.com', to: 'doe@example.com' }, 'Address for signing in changed from jane@example.com to doe@example.com'],
     ['account.role', { from: 'employee', to: 'admin' }, 'Role changed from employee to admin'],
     ['account.employee', { from: null, to: 'Jane Doe' }, 'Linked to Jane Doe'],
     ['account.employee', { from: 'Jane Doe', to: null }, 'No longer linked to Jane Doe'],

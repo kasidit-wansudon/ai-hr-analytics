@@ -131,6 +131,21 @@ class SameMomentTest extends TestCase
         $this->assertSame(0, User::where('email', 'new@example.com')->count());
     }
 
+    public function test_one_address_for_changed_and_new_accounts(): void
+    {
+        $requests = [];
+        foreach (range(1, 6) as $n) {
+            $requests[] = $n % 2
+                ? ['PATCH', '/api/users/'.$this->user('employee')->id, ['name' => "Changed $n", 'email' => 'new@example.com']]
+                : ['POST', '/api/users', ['name' => "New $n", 'email' => 'new@example.com', 'role' => 'employee']];
+        }
+        $answers = $this->askTogether('new@example.com', $requests);
+        $this->assertOneWins($answers[0]['status'] === 200 ? 200 : 201, 'email', 'The email has already been taken.', $answers);
+        $this->assertSame(1, User::where('email', 'new@example.com')->count());
+        $this->assertSame(1, LogEntry::whereIn('action', ['account.created', 'account.email'])->count());
+        $this->assertSame($answers[0]['status'] === 200 ? 1 : 0, User::where('name', 'like', 'Changed%')->count());
+    }
+
     public function test_one_holiday_entered_by_many(): void
     {
         $this->employee()->leaves()->create(['type' => 'annual', 'start_date' => '2026-03-09', 'end_date' => '2026-03-13', 'days' => 5, 'reason' => 'x', 'status' => 'approved', 'tenant_id' => 1]);

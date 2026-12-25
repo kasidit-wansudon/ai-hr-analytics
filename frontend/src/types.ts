@@ -8,6 +8,8 @@ export interface User {
   email: string
   role: Role
   employee_id: number | null
+  /** Who changed the address since this session began. */
+  email_changed_by?: string | null
 }
 
 export interface Account {

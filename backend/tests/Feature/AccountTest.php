@@ -72,11 +72,12 @@ class AccountTest extends TestCase
         $this->assertSame([$ours->id], $this->getJson('/api/users/employees-without-account')->json('data.*.id'));
         $this->getJson("/api/users/{$stranger->id}")->assertNotFound();
         $this->patchJson("/api/users/{$stranger->id}", ['is_active' => false, 'role' => 'admin'])->assertNotFound();
+        $this->patchJson("/api/users/{$stranger->id}", ['name' => 'Ours', 'email' => 'ours@example.com'])->assertNotFound();
         $this->postJson("/api/users/{$stranger->id}/reset-code")->assertNotFound();
         $this->patchJson("/api/users/{$admin->id}", ['employee_id' => $theirs->id])->assertUnprocessable();
         $stranger = User::withoutGlobalScopes()->find($stranger->id);
         $this->assertTrue($stranger->is_active);
-        $this->assertSame('employee', $stranger->role);
+        $this->assertSame(['employee', 'user2@example.com', 'User 2'], [$stranger->role, $stranger->email, $stranger->name]);
         $this->assertNull(Employee::withoutGlobalScopes()->find($theirs->id)->user_id);
         $this->assertSame(0, PasswordReset::withoutGlobalScopes()->count());
     }
@@ -93,6 +94,55 @@ class AccountTest extends TestCase
         $this->postJson('/api/users', ['email' => 'third@example.com', 'employee_id' => $left->id] + $data)->assertUnprocessable();
         $this->assertFalse(User::where('email', 'third@example.com')->exists()); // no half of it stays
         $this->postJson('/api/users', $data)->assertUnprocessable(); // the address is taken
+    }
+
+    public function test_name_and_address_are_corrected(): void
+    {
+        $user = $this->user('employee');
+        $old = clone $user;
+        $colleague = $this->user('employee');
+        $stranger = $this->user('employee', 2);
+        $admin = $this->user();
+        $session = $this->token($user);
+        $adminSession = $this->token($admin);
+        $change = fn (User $who, array $data) => $this->with($adminSession)->patchJson("/api/users/{$who->id}", $data);
+
+        foreach ([$colleague->email, $stranger->email, 'no address', '', null] as $email) {
+            $change($user, ['name' => 'Jane Doe', 'email' => $email])->assertUnprocessable()->assertJsonValidationErrors('email');
+        }
+        $change($user, ['name' => ' '])->assertUnprocessable()->assertJsonValidationErrors('name');
+        $this->assertSame($old->only('name', 'email'), $user->refresh()->only('name', 'email'));
+        $change($user, ['name' => $user->name, 'email' => $user->email])->assertOk(); // its own address is not taken
+        $this->assertSame(0, LogEntry::count());
+
+        $change($user, ['name' => 'Jane Doe', 'email' => 'jane@example.com'])->assertOk()
+            ->assertJsonPath('data.name', 'Jane Doe')->assertJsonPath('data.email', 'jane@example.com')->assertJsonPath('data.role', 'employee');
+        $this->assertEquals([
+            ['account.name', $admin->name, 'Jane Doe', ['from' => $old->name, 'to' => 'Jane Doe']],
+            ['account.email', $admin->name, 'Jane Doe', ['from' => $old->email, 'to' => 'jane@example.com']],
+        ], LogEntry::orderBy('id')->get()->map(fn (LogEntry $e) => [$e->action, $e->user_name, $e->subject_name, $e->details])->all());
+        $this->login($old, 'a long password')->assertUnauthorized();
+        $this->login($user->refresh(), 'a long password')->assertOk();
+        $this->with($session)->getJson('/api/auth/me')->assertOk()->assertJsonPath('data.email', 'jane@example.com');
+    }
+
+    public function test_the_person_is_told_about_a_new_address(): void
+    {
+        $user = $this->user('employee');
+        $admin = $this->user();
+        $adminSession = $this->token($admin);
+        $session = $this->token($user);
+        $told = fn (string $token) => $this->with($token)->getJson('/api/auth/me')->assertOk()->json('data.email_changed_by');
+        $this->travel(1)->minutes();
+        $this->with($adminSession)->patchJson("/api/users/{$user->id}", ['name' => 'Jane Doe'])->assertOk();
+        $this->assertNull($told($session)); // nothing to know for signing in
+        $this->with($adminSession)->patchJson("/api/users/{$user->id}", ['email' => 'jane@example.com'])->assertOk();
+        $this->assertSame($admin->name, $told($session));
+        $this->assertNull($told($adminSession));
+        $this->travel(1)->minutes();
+        $this->assertNull($told($this->login($user->refresh(), 'a long password')->json('token'))); // knows it now
+        $this->with($adminSession)->patchJson("/api/users/{$admin->id}", ['email' => 'boss@example.com'])->assertOk()->assertJsonPath('data.is_self', true);
+        $this->assertNull($told($adminSession)); // did it himself
     }
 
     public function test_link_to_an_employee(): void

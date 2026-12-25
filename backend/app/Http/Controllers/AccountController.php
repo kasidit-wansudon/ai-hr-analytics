@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Http\Resources\Json\AnonymousResourceCollection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Password;
 
 /**
@@ -82,20 +83,24 @@ class AccountController extends Controller
 
     public function update(Request $request, User $user): AccountResource
     {
-        $data = $request->validate([
+        $by = $request->user();
+        $check = fn () => $request->validate([
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('users')->ignore($user)],
             'role' => ['sometimes', 'required', 'in:admin,manager,employee'],
             'is_active' => ['sometimes', 'required', 'boolean'],
             'employee_id' => ['nullable', 'integer', $this->ours($request, 'employees')],
         ]);
-        $by = $request->user();
-        abort_if($user->is($by) && ! $request->boolean('is_active', true), 409, 'You cannot switch off your own account.');
 
-        return AccountResource::make(Admins::keepOne($by->tenant_id, function () use ($by, $data, $user) {
+        $user = $this->saveOnce($check, fn (array $data) => Admins::keepOne($by->tenant_id, function () use ($by, $data, $user) {
+            abort_if($user->is($by) && ! ($data['is_active'] ?? true), 409, 'You cannot switch off your own account.');
             $user = User::lockForUpdate()->findOrFail($user->id);
-            $role = $user->role;
-            if (isset($data['role']) && $data['role'] !== $role) {
-                $user->update(['role' => $data['role']]);
-                LogEntry::add($by, 'account.role', $user, ['from' => $role, 'to' => $user->role]);
+            foreach (['name', 'email', 'role'] as $field) {
+                $before = $user->$field;
+                if (isset($data[$field]) && $data[$field] !== $before) {
+                    $user->update([$field => $data[$field]]);
+                    LogEntry::add($by, "account.$field", $user, ['from' => $before, 'to' => $user->$field]);
+                }
             }
             if (array_key_exists('employee_id', $data)) {
                 $this->link($by, $user, $data['employee_id']);
@@ -111,6 +116,8 @@ class AccountController extends Controller
 
             return $user;
         }));
+
+        return AccountResource::make($user);
     }
 
     private function link(User $by, User $user, ?int $employeeId): void

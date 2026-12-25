@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\LogEntry;
 use App\Models\User;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -46,7 +47,20 @@ class AuthController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        return response()->json(['data' => $this->show($request->user())]);
+        $user = $request->user();
+
+        return response()->json(['data' => $this->show($user) + ['email_changed_by' => $this->emailChangedBy($user)]]);
+    }
+
+    /**
+     * Who changed the address since this session began. The person has to know
+     * it before the next time of signing in, and the application sends no e-mail.
+     */
+    private function emailChangedBy(User $user): ?string
+    {
+        return LogEntry::where('action', 'account.email')->where('subject_id', $user->id)->where('user_id', '!=', $user->id)
+            ->where('created_at', '>=', $user->currentAccessToken()->created_at)
+            ->latest('id')->value('user_name');
     }
 
     private function show(User $user): array

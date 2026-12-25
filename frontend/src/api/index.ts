@@ -39,7 +39,7 @@ export const api = {
   account: (id: number) => data<Account>(client.get(`/users/${id}`)),
   createAccount: (form: { name: string; email: string; role: Role; employee_id: number | null }) =>
     data<Account>(client.post('/users', form)),
-  updateAccount: (id: number, change: { role?: Role; employee_id?: number | null; is_active?: boolean }) =>
+  updateAccount: (id: number, change: { name?: string; email?: string; role?: Role; employee_id?: number | null; is_active?: boolean }) =>
     data<Account>(client.patch(`/users/${id}`, change)),
   employeesWithoutAccount: () => data<FreeEmployee[]>(client.get('/users/employees-without-account')),
   makeResetCode: (id: number) => data<ResetCode>(client.post(`/users/${id}/reset-code`)),
