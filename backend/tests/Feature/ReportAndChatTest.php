@@ -152,6 +152,11 @@ class ReportAndChatTest extends TestCase
         $this->interpretation(['metric' => 'leavers', 'date_from' => '2026-01-01', 'date_to' => '2026-03-31']);
         $this->as($this->user())->postJson('/api/chat/data', ['question' => 'Who left in Q1?'])
             ->assertJsonPath('data.answer', 'Employees who left, 2026-01-01 to 2026-03-31: 1');
+        $this->travelTo('2026-03-01 12:00');
+        Http::swap(new Factory);
+        $this->interpretation(['metric' => 'leavers']);
+        $this->postJson('/api/chat/data', ['question' => 'Who left before Easter?'])
+            ->assertJsonPath('data.answer', 'Employees who left, 2026-01-31 to 2026-03-01 (the last 30 days, because I found no period in the question): 1');
         Http::swap(new Factory);
         $this->interpretation(['metric' => null]);
         $this->assertStringContainsString('Please ask for one of these', $this->postJson('/api/chat/data', ['question' => 'weather?'])->json('data.answer'));

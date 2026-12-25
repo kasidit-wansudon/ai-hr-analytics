@@ -32,6 +32,9 @@ class ChatController extends Controller
         $from = isset($found['date_from']) ? Carbon::parse($found['date_from']) : $to->copy()->subDays(29);
         $metrics = Metrics::for($request->user());
         $period = Metrics::isCurrent($metric) ? 'now' : $from->toDateString().' to '.$to->toDateString();
+        if (! Metrics::isCurrent($metric) && ! isset($found['date_from']) && ! isset($found['date_to'])) {
+            $period .= ' (the last 30 days, because I found no period in the question)';
+        }
         $answer = Metrics::NAMES[$metric].", $period: ".ReportGenerator::show($metric, $metrics->value($metric, $from, $to));
         if ($found['by_department']) {
             foreach ($metrics->byDepartment($metric, $from, $to) as $department => $value) {

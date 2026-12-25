@@ -113,8 +113,10 @@ jane@example.com` prints another one. The links begin with `PAGE_URL` from
 - **Leave forecast** is an average of twelve months in which recent months
   count more.
 - **Questions about data** are translated into one of seven metrics and a
-  period. Laravel then counts, with the permissions of the user. Questions
-  about anything else get no answer.
+  period: a date, a month, a quarter, a year, or words like "yesterday", "last
+  week" and "last 3 months". Without a period that it understands it takes the
+  last 30 days and says so. Laravel then counts, with the permissions of the
+  user. Questions about anything else get no answer.
 - **Questions about policies** are answered with the best matching section of
   three invented policy documents in `ml-service/app/policies`.
 

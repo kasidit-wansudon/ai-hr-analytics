@@ -22,12 +22,38 @@ TODAY = date(2026, 5, 14)  # a Thursday
     ("turnover in Q4", "leavers", False, "2025-10-01", "2025-12-31"),  # Q4 of this year is in the future
     ("turnover in Q4 2024", "leavers", False, "2024-10-01", "2024-12-31"),
     ("late arrivals last week", "late_days", False, "2026-05-04", "2026-05-10"),
+    ("How many people were late yesterday?", "late_days", False, "2026-05-13", "2026-05-13"),
+    ("absences last quarter", "absent_days", False, "2026-01-01", "2026-03-31"),
+    ("absences this quarter", "absent_days", False, "2026-04-01", "2026-05-14"),
+    ("How many absences in November?", "absent_days", False, "2025-11-01", "2025-11-30"),
+    ("absences in March 2025", "absent_days", False, "2025-03-01", "2025-03-31"),
+    ("late arrivals Feb 2024", "late_days", False, "2024-02-01", "2024-02-29"),
+    ("late arrivals in May", "late_days", False, "2026-05-01", "2026-05-31"),
+    ("late arrivals in June last year", "late_days", False, "2025-06-01", "2025-06-30"),
+    ("late arrivals since March", "late_days", False, "2026-03-01", "2026-05-14"),
+    ("May I see the late arrivals of last week?", "late_days", False, "2026-05-04", "2026-05-10"),
+    ("late arrivals last 3 months", "late_days", False, "2026-02-15", "2026-05-14"),
+    ("late arrivals in the past 10 days", "late_days", False, "2026-05-05", "2026-05-14"),
+    ("late arrivals on 2026-04-01", "late_days", False, "2026-04-01", "2026-04-01"),
+    ("late arrivals from 2026-04-01 to 2026-04-10", "late_days", False, "2026-04-01", "2026-04-10"),
+    ("How many employees left in Q1?", "leavers", False, "2026-01-01", "2026-03-31"),
+    # Not understood, and the backend says so.
+    ("late arrivals from January to March 2026", "late_days", False, None, None),
+    ("late arrivals before 2026-04-01", "late_days", False, None, None),
+    ("late arrivals on 2026-02-30", "late_days", False, None, None),
     ("What is the weather?", None, False, None, None),
 ])
 def test_rules(text, metric, by_department, start, end):
     found = questions.by_rules(text, TODAY)
     got = (found.metric, found.by_department, *(d and d.isoformat() for d in (found.date_from, found.date_to)))
     assert got == (metric, by_department, start, end)
+
+
+def test_months_back_from_the_end_of_a_month():
+    period = questions.by_rules("absences in the last 3 months", date(2026, 5, 31))
+    assert (period.date_from, period.date_to) == (date(2026, 3, 1), date(2026, 5, 31))
+    period = questions.by_rules("absences last quarter", date(2026, 2, 1))
+    assert (period.date_from, period.date_to) == (date(2025, 10, 1), date(2025, 12, 31))
 
 
 def test_december_belongs_to_its_year():
