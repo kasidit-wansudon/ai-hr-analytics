@@ -1,179 +1,111 @@
 <script setup lang="ts">
-import { ref, onMounted, watch } from 'vue'
-import { useRouter } from 'vue-router'
-import { useEmployeesStore } from '@/stores/employees'
-import DataTable from '@/components/DataTable.vue'
-import type { Column } from '@/components/DataTable.vue'
+import { onMounted, reactive, watch } from 'vue'
+import { api } from '@/api'
+import { useLoad } from '@/api/useLoad'
+import ListState from '@/components/ListState.vue'
+import PageButtons from '@/components/PageButtons.vue'
+import StatusBadge from '@/components/StatusBadge.vue'
+import { title } from '@/format'
+import { useAuthStore } from '@/stores/auth'
 
-const router = useRouter()
-const store = useEmployeesStore()
+const auth = useAuthStore()
+const filter = reactive({ search: '', department_id: '' as number | '', status: 'active', sort: 'name', direction: 'asc', page: 1 })
+const { value: list, loading, error, run } = useLoad(api.employees)
+const { value: departments, run: loadDepartments } = useLoad(api.departments)
 
-const search = ref('')
-const departmentFilter = ref('')
-const statusFilter = ref('')
-const page = ref(1)
-const pageSize = 10
-
-const columns: Column[] = [
-  { key: 'employee_id', label: 'ID', sortable: true },
-  { key: 'full_name', label: 'Name', sortable: true },
-  { key: 'department', label: 'Department', sortable: true },
-  { key: 'position', label: 'Position', sortable: true },
-  { key: 'status', label: 'Status', sortable: true },
-  { key: 'hire_date', label: 'Hire Date', sortable: true },
-]
-
-const departments = [
-  'Engineering',
-  'Sales',
-  'Marketing',
-  'HR',
-  'Finance',
-  'Operations',
-]
-
-const statuses = ['active', 'inactive', 'on_leave', 'terminated']
-
-const tableData = ref<Record<string, any>[]>([])
-
-async function fetchData() {
-  await store.fetchEmployees({
-    page: page.value,
-    page_size: pageSize,
-    search: search.value || undefined,
-    department: departmentFilter.value || undefined,
-    status: statusFilter.value || undefined,
-  })
-  tableData.value = store.employees.map((emp) => ({
-    ...emp,
-    full_name: `${emp.first_name} ${emp.last_name}`,
-  }))
-}
-
-function handleRowClick(row: Record<string, any>) {
-  router.push({ name: 'employee-detail', params: { id: row.id } })
-}
-
-function handleSort(key: string, direction: 'asc' | 'desc') {
-  // Sorting would be handled by API in production
-  console.log('Sort by', key, direction)
-}
-
-function goToPage(p: number) {
-  page.value = p
-}
-
-function getStatusClass(status: string): string {
-  switch (status) {
-    case 'active':
-      return 'bg-green-100 text-green-800'
-    case 'inactive':
-      return 'bg-gray-100 text-gray-800'
-    case 'on_leave':
-      return 'bg-yellow-100 text-yellow-800'
-    case 'terminated':
-      return 'bg-red-100 text-red-800'
-    default:
-      return 'bg-gray-100 text-gray-800'
-  }
-}
-
-watch([search, departmentFilter, statusFilter], () => {
-  page.value = 1
-  fetchData()
+const load = () => run({ ...filter })
+let timer = 0
+watch(() => filter.search, () => {
+  window.clearTimeout(timer)
+  timer = window.setTimeout(() => ((filter.page = 1), load()), 250)
 })
+watch(() => [filter.department_id, filter.status, filter.sort, filter.direction], () => ((filter.page = 1), load()))
+onMounted(() => Promise.all([load(), loadDepartments()]))
 
-watch(page, fetchData)
+const columns = [
+  { key: 'name', label: 'Name' },
+  { key: '', label: 'Department', hide: 'hidden md:table-cell' },
+  { key: '', label: 'Position', hide: 'hidden lg:table-cell' },
+  { key: 'hire_date', label: 'Since', hide: 'hidden sm:table-cell' },
+  { key: 'status', label: 'Status' },
+]
 
-onMounted(fetchData)
+function sort(key: string) {
+  filter.direction = filter.sort === key && filter.direction === 'asc' ? 'desc' : 'asc'
+  filter.sort = key
+}
+
+function go(page: number) {
+  filter.page = page
+  void load()
+}
 </script>
 
 <template>
-  <div class="p-6 space-y-6">
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-      <h1 class="text-2xl font-bold text-gray-900">Employees</h1>
-      <button
-        class="inline-flex items-center px-4 py-2 bg-indigo-600 text-white rounded-lg hover:bg-indigo-700 transition-colors text-sm font-medium"
-      >
-        <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-        </svg>
-        Add Employee
-      </button>
+  <div class="page">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <h1>Employees</h1>
+      <router-link v-if="auth.isAdmin" to="/employees/new" class="button button-primary">Add employee</router-link>
     </div>
 
-    <!-- Filters -->
-    <div class="flex flex-col sm:flex-row gap-4">
-      <div class="flex-1">
-        <input
-          v-model="search"
-          type="text"
-          placeholder="Search employees..."
-          class="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-        />
+    <div class="grid gap-4 sm:grid-cols-[2fr_1fr_1fr]">
+      <div class="field">
+        <label for="search">Name, email or code</label>
+        <input id="search" v-model="filter.search" type="search" class="input" maxlength="100" />
       </div>
-      <select
-        v-model="departmentFilter"
-        class="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-      >
-        <option value="">All Departments</option>
-        <option v-for="dept in departments" :key="dept" :value="dept">{{ dept }}</option>
-      </select>
-      <select
-        v-model="statusFilter"
-        class="px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-indigo-500 focus:border-indigo-500 text-sm"
-      >
-        <option value="">All Statuses</option>
-        <option v-for="s in statuses" :key="s" :value="s">
-          {{ s.charAt(0).toUpperCase() + s.slice(1).replace('_', ' ') }}
-        </option>
-      </select>
+      <div class="field">
+        <label for="department">Department</label>
+        <select id="department" v-model="filter.department_id" class="input">
+          <option value="">All</option>
+          <option v-for="d in departments ?? []" :key="d.id" :value="d.id">{{ d.name }}</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="status">Status</label>
+        <select id="status" v-model="filter.status" class="input">
+          <option value="">All</option>
+          <option v-for="s in ['active', 'resigned', 'terminated']" :key="s" :value="s">{{ title(s) }}</option>
+        </select>
+      </div>
     </div>
 
-    <!-- Table -->
-    <DataTable
-      :columns="columns"
-      :data="tableData"
-      :loading="store.loading"
-      @row-click="handleRowClick"
-      @sort="handleSort"
-    >
-      <template #cell-status="{ value }">
-        <span
-          :class="[
-            'inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium',
-            getStatusClass(value),
-          ]"
-        >
-          {{ value?.charAt(0).toUpperCase() + value?.slice(1).replace('_', ' ') }}
-        </span>
-      </template>
-
-      <template #pagination>
-        <div class="flex items-center justify-between">
-          <p class="text-sm text-gray-700">
-            Showing page <span class="font-medium">{{ store.currentPage }}</span> of
-            <span class="font-medium">{{ store.totalPages }}</span>
-            ({{ store.totalCount }} total)
-          </p>
-          <div class="flex gap-2">
-            <button
-              :disabled="page <= 1"
-              @click="goToPage(page - 1)"
-              class="px-3 py-1 text-sm border rounded-lg hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Previous
-            </button>
-            <button
-              :disabled="page >= store.totalPages"
-              @click="goToPage(page + 1)"
-              class="px-3 py-1 text-sm border rounded-lg hover:bg-gray-100 disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              Next
-            </button>
-          </div>
-        </div>
-      </template>
-    </DataTable>
+    <div class="rounded-lg bg-white shadow">
+      <div v-if="list?.data.length && !error" class="overflow-x-auto">
+        <table class="table">
+          <thead>
+            <tr>
+              <th
+                v-for="c in columns"
+                :key="c.label"
+                scope="col"
+                :class="c.hide"
+                :aria-sort="c.key === filter.sort ? (filter.direction === 'asc' ? 'ascending' : 'descending') : undefined"
+              >
+                <button v-if="c.key" type="button" class="-my-3 min-h-11 cursor-pointer hover:underline" @click="sort(c.key)">
+                  {{ c.label }}<span v-if="c.key === filter.sort" aria-hidden="true">{{ filter.direction === 'asc' ? ' ↑' : ' ↓' }}</span>
+                </button>
+                <template v-else>{{ c.label }}</template>
+              </th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-gray-200">
+            <tr v-for="e in list.data" :key="e.id" class="hover:bg-gray-50">
+              <td>
+                <router-link :to="`/employees/${e.id}`" class="-my-3 inline-flex min-h-11 flex-col justify-center font-medium text-indigo-700 hover:underline">
+                  {{ e.full_name }}
+                </router-link>
+                <span class="block text-gray-600">{{ e.employee_code }}</span>
+              </td>
+              <td class="hidden md:table-cell">{{ e.department.name }}</td>
+              <td class="hidden lg:table-cell">{{ e.position.title }}</td>
+              <td class="hidden sm:table-cell">{{ e.hire_date }}</td>
+              <td><StatusBadge :status="e.status" /></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <ListState :loading="loading" :error="error" :empty="!list?.data.length" empty-text="No employee matches these filters." />
+      <PageButtons v-if="list?.data.length && !error" :meta="list.meta" @go="go" />
+    </div>
   </div>
 </template>

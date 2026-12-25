@@ -1,20 +1,14 @@
-import { defineConfig } from 'vite'
+import { fileURLToPath } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
 import vue from '@vitejs/plugin-vue'
-import { resolve } from 'path'
+import { defineConfig } from 'vitest/config'
+
+const proxy = { '/api': process.env.BACKEND_URL ?? 'http://127.0.0.1:8000' }
 
 export default defineConfig({
-  plugins: [vue()],
-  resolve: {
-    alias: {
-      '@': resolve(__dirname, 'src'),
-    },
-  },
-  server: {
-    proxy: {
-      '/api': {
-        target: 'http://localhost:8000',
-        changeOrigin: true,
-      },
-    },
-  },
+  plugins: [vue(), tailwindcss()],
+  resolve: { alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) } },
+  server: { port: 3000, proxy },
+  preview: { port: 3000, proxy },
+  build: { chunkSizeWarningLimit: 700 }, // echarts
 })

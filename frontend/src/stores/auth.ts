@@ -1,58 +1,40 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { computed, ref } from 'vue'
+import { api } from '@/api'
+import { token } from '@/api/client'
 import type { User } from '@/types'
-import * as authApi from '@/api/auth'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<User | null>(null)
-  const token = ref<string | null>(localStorage.getItem('auth_token'))
-  const loading = ref(false)
-
-  const isAuthenticated = computed(() => !!token.value)
+  const isAdmin = computed(() => user.value?.role === 'admin')
 
   async function login(email: string, password: string) {
-    loading.value = true
-    try {
-      const response = await authApi.login({ email, password })
-      token.value = response.access_token
-      user.value = response.user
-      localStorage.setItem('auth_token', response.access_token)
-    } finally {
-      loading.value = false
-    }
+    const answer = await api.login(email, password)
+    token.set(answer.token)
+    user.value = answer.user
+  }
+
+  function forget() {
+    token.clear()
+    user.value = null
   }
 
   async function logout() {
     try {
-      await authApi.logout()
-    } finally {
-      token.value = null
-      user.value = null
-      localStorage.removeItem('auth_token')
-    }
-  }
-
-  async function fetchUser() {
-    if (!token.value) return
-    loading.value = true
-    try {
-      user.value = await authApi.getMe()
+      await api.logout()
     } catch {
-      token.value = null
-      user.value = null
-      localStorage.removeItem('auth_token')
-    } finally {
-      loading.value = false
+      // Without the server the token stays valid there until it expires, but it is gone here.
     }
+    forget()
   }
 
-  return {
-    user,
-    token,
-    loading,
-    isAuthenticated,
-    login,
-    logout,
-    fetchUser,
+  /** Loads the user once after the page was opened with a saved token. */
+  async function restore(): Promise<boolean> {
+    if (user.value) return true
+    if (!token.get()) return false
+    user.value = await api.me()
+    return true
   }
+
+  return { user, isAdmin, login, logout, forget, restore }
 })
