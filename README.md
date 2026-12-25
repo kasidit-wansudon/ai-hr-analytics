@@ -3,9 +3,10 @@
 [![CI](https://github.com/kasidit-wansudon/ai-hr-analytics/actions/workflows/ci.yml/badge.svg)](https://github.com/kasidit-wansudon/ai-hr-analytics/actions)
 
 A web application for an HR department: employees, attendance, leave with
-approval, PDF reports, a rough turnover score, detection of unusual working
-days, and questions in plain English. Three parts: a Laravel API, a Vue page
-and a Python service for the analysis.
+approval, accounts with roles, a log of important changes, PDF reports, a rough
+turnover score, detection of unusual working days, and questions in plain
+English. Three parts: a Laravel API, a Vue page and a Python service for the
+analysis.
 
 ![Dashboard with attendance by day, employees by department and turnover risk](docs/dashboard.png)
 
@@ -55,9 +56,24 @@ were checked with `docker compose config`, but I have not built the images yet.
 | Roles | An admin sees the company, a manager the own department without salaries, an employee the own record. Nobody decides about the own leave. |
 | Companies | Several companies can share one installation. Every query is limited to the company of the user. |
 | Attendance | Check-in and check-out, late after 9:15 (`HR_LATE_AFTER`), shifts over midnight. |
-| Leave | Counts working days from Monday to Friday, refuses overlapping requests. Public holidays are not known. |
+| Leave | Counts working days from Monday to Friday without the public holidays, refuses overlapping requests. |
+| Public holidays | Entered by an admin for the own company; there is no list in the code. Adding or removing one counts the open and approved requests of that day again. |
 | Reports | PDF for a period. The scheduler writes one for the last month on the first day of each month. |
-| Accounts | Made by an admin with `POST /api/users`; there is no page for it and no open registration. |
+| Accounts | Made by an admin, linked to an employee, switched off and on again. There is no open registration. See below. |
+| Log | Who changed accounts, roles, salaries, leave decisions and holidays, and when. Only admins of the same company read it, and nobody can change it in the application. |
+
+### Accounts
+
+- An admin adds an account on the page "Accounts" and makes a **link** with
+  which the person chooses a password. The link works once and for one hour.
+  The database has only a hash of it, and nothing is sent by e-mail: the admin
+  hands it over. The same link helps whoever has forgotten the password.
+- Everybody changes the own password with the current one. All other sessions
+  of the account end then.
+- Switching an account off ends its sessions at once. So does the status
+  "resigned" or "terminated" of the employee.
+- Nobody can switch off the own account, and a company always keeps one admin
+  who can sign in.
 
 ### The analysis, honestly
 
@@ -97,6 +113,9 @@ The backend tests also run on MySQL when `DB_CONNECTION=mysql` and the other
 ```
 backend/app/Models/BelongsToTenant.php    keeps companies apart
 backend/app/Providers/AppServiceProvider  who may do what
+backend/app/Services/Admins.php           a company keeps an admin
+backend/app/Services/WorkingDays.php      counts leave days
+backend/app/Models/LogEntry.php           who changed what
 backend/app/Services/Metrics.php          all numbers for dashboard, reports and questions
 backend/routes/api.php                    the API
 ml-service/app                            turnover, anomaly, leave, questions, policy
@@ -105,9 +124,10 @@ frontend/src/views                        one file for each page
 
 ## Before real use
 
-Missing are at least: password reset and change, a log of who changed what,
-rules for deleting old records, public holidays, and a web server in front of
-PHP instead of `artisan serve`.
+Missing are at least: a way to make a company with its first admin (only the
+demo data does that), a second factor for signing in, rules for deleting old
+records, the log included, and a web server with HTTPS in front of PHP instead
+of `artisan serve`.
 
 ## License
 
