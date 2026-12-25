@@ -74,6 +74,10 @@ class LeaveController extends Controller
             $changed = Leave::whereKey($leave->id)->where('status', 'pending')->update(['status' => $status, 'decided_by' => $request->user()->id]);
             abort_if($changed === 0, 409, 'Somebody has decided about this request already.');
             $leave->refresh();
+            if ($status === 'approved') { // sick leave is often approved after the first days
+                $leave->employee->attendances()->where('status', 'absent')
+                    ->whereBetween('date', [$leave->start_date->toDateString(), $leave->end_date->toDateString()])->delete();
+            }
             LogEntry::add($request->user(), "leave.$status", $leave->employee, [
                 'type' => $leave->type, 'start_date' => $leave->start_date->toDateString(), 'end_date' => $leave->end_date->toDateString(), 'days' => $leave->days,
             ]);

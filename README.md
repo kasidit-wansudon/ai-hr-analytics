@@ -39,6 +39,9 @@ npm install
 npm run dev
 ```
 
+What happens at night (absences, unusual days, the monthly report) needs a
+fourth terminal with `php artisan schedule:work` in `backend`.
+
 The demo accounts all have the password `password`:
 `admin@example.com` (sees the company), `alice.johnson@example.com` (manager,
 sees engineering), `bob.smith@example.com` (employee, sees himself). As admin,
@@ -55,7 +58,7 @@ were checked with `docker compose config`, but I have not built the images yet.
 |---|---|
 | Roles | An admin sees the company, a manager the own department without salaries, an employee the own record. Nobody decides about the own leave. |
 | Companies | Several companies can share one installation. Every query is limited to the company of the user. |
-| Attendance | Check-in and check-out, late after 9:15 (`HR_LATE_AFTER`), shifts over midnight. |
+| Attendance | Check-in and check-out, late after 9:15 (`HR_LATE_AFTER`), shifts over midnight. Every night the scheduler writes an absence for whoever was in the company on a working day without a check-in or approved leave. A day without any check-in is left out: the company was closed, or does not use the check-in. Leave that is approved later, and a holiday that is entered later, take the absence away again. |
 | Leave | Counts working days from Monday to Friday without the public holidays, refuses overlapping requests. Leave over the end of a month counts in each month with its days there. |
 | Public holidays | Entered by an admin for the own company; there is no list in the code. Adding or removing one counts the open and approved requests of that day again. |
 | Reports | PDF for a period. The scheduler writes one for the last month on the first day of each month. |
@@ -138,7 +141,7 @@ same moment and run only there. They empty the database, so give them their own.
 backend/app/Models/BelongsToTenant.php    keeps companies apart
 backend/app/Providers/AppServiceProvider  who may do what
 backend/app/Services/Admins.php           a company keeps an admin
-backend/app/Console/Commands              new company, reset link, monthly report, unusual days
+backend/app/Console/Commands              new company, reset link, absences, unusual days, monthly report
 backend/app/Services/WorkingDays.php      counts leave days
 backend/app/Models/LogEntry.php           who changed what
 backend/app/Services/Metrics.php          all numbers for dashboard, reports and questions

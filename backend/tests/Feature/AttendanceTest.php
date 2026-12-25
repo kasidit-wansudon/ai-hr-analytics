@@ -93,6 +93,46 @@ class AttendanceTest extends TestCase
         $this->getJson('/api/attendance?date_from=2026-03-03&date_to=2026-03-01')->assertUnprocessable();
     }
 
+    public function test_whoever_does_not_come_is_absent(): void
+    {
+        $this->travelTo('2026-03-02 08:00'); // a Monday
+        $admin = $this->user();
+        $department = $this->department();
+        $came = $this->employee($department);
+        $away = $this->employee($department);
+        $ill = $this->employee($department);
+        $this->employee($department, data: ['hire_date' => '2026-03-04']); // begins the day after
+        $this->employee($department, data: ['status' => 'resigned', 'resign_date' => '2026-03-02']);
+        $this->employee($department)->delete();
+        $this->user('admin', 2);
+        $this->employee($this->department(tenant: 2)); // a company that does not use the check-in
+        $leave = fn (Employee $e, string $status) => $e->leaves()->create(['type' => 'sick', 'start_date' => '2026-03-03', 'end_date' => '2026-03-04', 'days' => 2, 'reason' => 'x', 'status' => $status, 'tenant_id' => 1]);
+        $leave($away, 'approved');
+        $asked = $leave($ill, 'pending');
+        $this->travelTo('2026-03-03 08:30');
+        $late = $this->employee($department); // entered today
+        $this->day($came, '2026-03-03');
+        $this->travelTo('2026-03-04 01:00');
+        foreach (['Company 1: 1 absence', 'Company 1: 0 absences'] as $said) { // nothing twice
+            $this->artisan('attendance:record-absences')->expectsOutput($said)->expectsOutput('Company 2: 0 absences')->assertSuccessful();
+            $this->assertSame([[$ill->id, '2026-03-03']], Attendance::where('status', 'absent')->get()->map(fn (Attendance $a) => [$a->employee_id, $a->date->toDateString()])->all());
+        }
+        $this->as($admin)->getJson('/api/attendance/stats')->assertJsonPath('data.attendance_rate', 50)->assertJsonPath('data.absent_days', 1);
+
+        $this->postJson("/api/leaves/{$asked->id}/approve")->assertOk(); // the reason came later
+        $this->getJson('/api/attendance/stats')->assertJsonPath('data.attendance_rate', 100)->assertJsonPath('data.absent_days', 0);
+
+        $this->day($came, '2026-03-06');
+        $this->travelTo('2026-03-10 01:00'); // the server stood still since Wednesday; Saturday and Sunday do not count
+        $this->day($came, '2026-03-07');
+        $this->artisan('attendance:record-absences')->expectsOutput('Company 1: 4 absences')->assertSuccessful();
+        $this->assertSame(['2026-03-06'], Attendance::where('status', 'absent')->get()->map(fn (Attendance $a) => $a->date->toDateString())->unique()->all());
+        $this->assertContains($late->id, Attendance::where('status', 'absent')->pluck('employee_id')->all());
+        $this->postJson('/api/holidays', ['date' => '2026-03-06', 'name' => 'Founding day'])->assertCreated();
+        $this->artisan('attendance:record-absences')->expectsOutput('Company 1: 0 absences')->assertSuccessful();
+        $this->assertSame(0, Attendance::where('status', 'absent')->count());
+    }
+
     public function test_detection_sets_and_removes_flags(): void
     {
         $employee = $this->employee();

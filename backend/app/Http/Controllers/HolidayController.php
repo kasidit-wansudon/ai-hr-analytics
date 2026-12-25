@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Attendance;
 use App\Models\Holiday;
 use App\Models\LogEntry;
 use App\Services\WorkingDays;
@@ -30,6 +31,7 @@ class HolidayController extends Controller
         ], ['date.unique' => 'There is a holiday on this day already.']);
         [$holiday, $recounted] = $this->saveOnce($check, fn (array $data) => WorkingDays::inTurn($request->user()->tenant_id, function () use ($data, $request) {
             $holiday = Holiday::create($data);
+            Attendance::where('date', $data['date'])->where('status', 'absent')->delete();
 
             return [$holiday, $this->recount($request, $holiday, 'holiday.added')];
         }));
