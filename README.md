@@ -106,7 +106,8 @@ cd frontend   && npm test && npm run build
 ```
 
 The backend tests also run on MySQL when `DB_CONNECTION=mysql` and the other
-`DB_` variables are set; CI does that.
+`DB_` variables are set; CI does that. Two of them send several requests at the
+same moment and run only there. They empty the database, so give them their own.
 
 ## Code
 
